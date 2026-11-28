@@ -188,3 +188,13 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   assert.equal(inbox.message(done)?.deliveries.length, 1, "zugestellte Post bleibt unverändert");
   assert.equal(inbox.roleChanges().find((c) => c.toSession === "pm-claude")?.app, "claude", "Protokoll kennt die App");
 });
+
+test("#53 Review: Ein Chat ohne bekannte App nennt die App ausdrücklich; nichts Unlesbares wird abgelegt", () => {
+  const { inbox } = firma();
+  inbox.upsertSession({ id: "fremd", app: "other", cwd: "/p/kunde" });
+  assert.throws(() => inbox.post({ sessionId: "fremd" }, "director", "ohne App"), /App/);
+  assert.throws(() => inbox.post({ sessionId: "fremd" }, "pm:firmenwebseiten-at", "ohne App"), /App/);
+  assert.equal(inbox.recent().length, 0, "nichts abgelegt, Verlauf bleibt lesbar");
+  const m = inbox.post({ sessionId: "fremd" }, "pm:firmenwebseiten-at@codex", "mit App");
+  assert.deepEqual(pendingIds(inbox, "pm-codex"), [m.id]);
+});

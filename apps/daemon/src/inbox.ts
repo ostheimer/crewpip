@@ -784,7 +784,8 @@ export class Inbox extends EventEmitter<InboxEvents> {
     if (to.kind === "human" && !HUMAN_NAME.test(to.name)) throw new Error(`Ungültiger Name: "${to.name}"`);
     const sender = "sessionId" in from ? this.sessionRow(from.sessionId) : undefined;
     if ((to.kind === "pm" || to.kind === "director") && !to.app) {
-      if (!sender) {
+      // Ohne Absender oder ohne bekannte App (app "other") lässt sich die App nicht ableiten.
+      if (!sender || sender.app === "other") {
         const example = to.kind === "pm" ? `pm:${to.project}@codex` : "director@codex";
         throw new Error(`Bitte die App angeben: PM und Director gibt es je App, etwa ${example} (@claude, @cursor, @codex, @antigravity).`);
       }
