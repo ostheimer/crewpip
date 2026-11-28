@@ -25,10 +25,11 @@ function StateBadge({ session }: { session: Session }) {
   </span>;
 }
 
-function RoleHolder({ label, holder }: { label: string; holder: Session | undefined }) {
+/** Inhaber einer Rolle, je App einer (#53). */
+function RoleHolder({ label, holders }: { label: string; holders: Session[] }) {
   const { ui } = useBoardLanguage();
-  return <p className={`conn-role ${holder ? "" : "missing"}`}><span>{label}:</span> {holder
-    ? <><strong>{holder.name} ({APP_LABELS[holder.app]})</strong> <StateBadge session={holder} /></>
+  return <p className={`conn-role ${holders.length ? "" : "missing"}`}><span>{label}:</span> {holders.length
+    ? holders.map((h, i) => <span key={h.id} className="conn-role-holder">{i > 0 && ", "}<strong>{h.name} ({APP_LABELS[h.app]})</strong> <StateBadge session={h} /></span>)
     : <strong>{ui.notAssigned}</strong>}</p>;
 }
 
@@ -178,7 +179,7 @@ function MatrixRowView({ row, apps, flows, liveIds }: { row: MatrixRow; apps: Ap
       })}
     </tr>
     {open && <tr className="matrix-detail"><td id={detailId} colSpan={apps.length + 1}>
-      <div className="conn-roles"><RoleHolder label="PM" holder={row.pm} /><RoleHolder label="Director" holder={row.director} /></div>
+      <div className="conn-roles"><RoleHolder label="PM" holders={row.pms} /><RoleHolder label="Director" holders={row.directors} /></div>
       {row.conflicts.length > 0 && <div className="conn-conflict" role="note"><ul>{row.conflicts.map(s => <li key={s.id}>{conflictText(s, ui)}</li>)}</ul><p>{ui.roleConflictHowTo}</p></div>}
       <ul className="conn-chat-list" aria-label={ui.chatList}>{row.sessions.map(s => <li key={s.id} className={`conn-chat conn-${s.connection}`}>
         <div className="conn-chat-head"><AppMark app={s.app} /><strong title={s.cwd}>{s.name}</strong>{s.role && <span className={`badge role-${s.role}`}>{ROLE_LABELS[s.role]}</span>}</div>

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   APP_LABELS,
   ROLE_LABELS,
+  SAME_APP_ROUTES,
   RUN_MODES,
   RUN_MODE_LABELS,
   RUN_STATUS_LABELS,
@@ -43,11 +44,16 @@ function renderTask(t: Task): string {
   return parts.join("\n");
 }
 
-export function renderMessages(msgs: Message[]): string {
+export function renderMessages(msgs: Message[], app?: AppKind): string {
   if (!msgs.length) return "Keine neuen Nachrichten.";
-  return msgs
+  const body = msgs
     .map((m) => `#${m.id} ${m.createdAt}\nvon: ${m.from.label}\nan: ${m.toLabel}\nantworten an: ${m.replyTo}\n\n${m.text}`)
     .join("\n\n---\n\n");
+  // Antwort an einen Chat derselben App lehnt CrewPip ab, wenn die App einen eigenen Weg hat (#53).
+  const route = app ? SAME_APP_ROUTES[app] : undefined;
+  return route && msgs.some((m) => m.from.kind === "session" && m.from.app === app)
+    ? `${body}\n\n---\n\nHinweis: Absender aus ${APP_LABELS[app!]} antwortest du nicht über CrewPip. ${route}`
+    : body;
 }
 
 const CONNECTION_WORDS: Record<Session["connection"], string> = { connected: "verbunden", "no-hook": "ohne-hook", "restart-needed": "neustart-noetig", stale: "veraltet", archived: "archiviert", unconfirmed: "unbestaetigt", ended: "beendet" };
@@ -188,7 +194,7 @@ export function createMcpServer(
     guarded(async ({ cwd, session_key }, extra) => {
       const self = await me(cwd, session_key);
       extra.signal.throwIfAborted();
-      return { content: [{ type: "text", text: renderMessages(inbox.take(self.id, "mcp-read")) }] };
+      return { content: [{ type: "text", text: renderMessages(inbox.take(self.id, "mcp-read"), app) }] };
     }),
   );
 
@@ -206,7 +212,7 @@ export function createMcpServer(
       const self = await me(cwd, session_key);
       extra.signal.throwIfAborted();
       const msgs = await inbox.waitFor(self.id, secs * 1000, extra.signal);
-      return { content: [{ type: "text", text: msgs.length ? renderMessages(msgs) : `Nichts Neues nach ${secs} s.` }] };
+      return { content: [{ type: "text", text: msgs.length ? renderMessages(msgs, app) : `Nichts Neues nach ${secs} s.` }] };
     }),
   );
 

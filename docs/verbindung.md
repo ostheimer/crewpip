@@ -86,6 +86,16 @@ Speicher des Daemons. Ob Claude Code den Registry-Status auch bei lokalen Befehl
 (etwa `/compact`) wechselt, ist nicht geprüft; ein solcher Wechsel allein könnte einen Chat
 fälschlich als „Neustart nötig“ zeigen, bis der nächste Turn einen Hook schickt.
 
+## Verbindung und Rollen je App (#53)
+
+Der Verbindungszustand gilt je Chat, unabhängig von seiner Rolle. Weil PM und Director je App
+geführt werden, hebt die Übersicht eine Projektzeile hervor, sobald einer ihrer PMs oder
+Directors, gleich in welcher App, „Ohne Hook“ oder „Neustart nötig“ ist. Post an
+`pm:<projekt>@<app>` oder `director@<app>` erreicht nur den Inhaber in dieser App; ist er nicht
+verbunden, wartet sie, statt an den Inhaber einer anderen App zu gehen. Innerhalb von Claude
+Code läuft Post nicht über CrewPip, sondern über `SendMessage` (`docs/kommunikation.md`). Der
+Hook bleibt trotzdem nötig: Er stellt Post aus anderen Apps zu.
+
 ## Fehlgeschlagene Hook-Aufrufe
 
 Das Hook-Skript schreibt jeden fehlgeschlagenen Aufruf als eine Zeile nach

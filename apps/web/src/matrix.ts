@@ -11,9 +11,10 @@ export interface MatrixRow {
   /** Chats je App, die besten zuerst (verbunden, dann ohne Hook, dann veraltet, jüngster Kontakt zuerst). */
   cells: Partial<Record<AppKind, Session[]>>;
   sessions: Session[];
-  pm: Session | undefined;
-  /** Beendete Chats zählen nicht. Director dieser Zeile, sonst der globale. */
-  director: Session | undefined;
+  /** PM je App (#53), in der Reihenfolge von APP_ORDER. */
+  pms: Session[];
+  /** Director je App (#53): der Director dieser Zeile, sonst der dieser App. Beendete Chats zählen nicht. */
+  directors: Session[];
   connected: number;
   /** PM oder Director dieser Zeile sind „Ohne Hook“: Post erreicht sie nicht von selbst. */
   alert: boolean;
@@ -36,7 +37,10 @@ const byQuality = (a: Session, b: Session) => STATE_ORDER[a.connection] - STATE_
  */
 export function buildMatrix(sessions: Session[], projects: Project[], projectId: string | null): Matrix {
   const live = sessions.filter(s => s.connection !== "ended");
-  const director = live.filter(s => s.role === "director").sort(byQuality)[0];
+  const byApp = (a: Session, b: Session) => APP_ORDER.indexOf(a.app) - APP_ORDER.indexOf(b.app);
+  /** Je App der erste Inhaber in der gegebenen Reihenfolge. */
+  const perApp = (list: Session[]) => list.filter((s, i) => list.findIndex(o => o.app === s.app) === i).sort(byApp);
+  const directors = perApp(live.filter(s => s.role === "director").sort(byQuality));
   const projectNames = new Map(projects.map(p => [p.id, p.name]));
   const groups = new Map<string, { name: string; sessions: Session[] }>();
   for (const s of live) {
@@ -49,14 +53,14 @@ export function buildMatrix(sessions: Session[], projects: Project[], projectId:
     const sorted = [...g.sessions].sort(byQuality);
     const cells: MatrixRow["cells"] = {};
     for (const s of sorted) (cells[s.app] ??= []).push(s);
-    const pm = sorted.find(s => s.role === "pm");
-    // Der Director gilt für alle Repos. Gezeigt wird der Director dieser Zeile, sonst der globale;
-    // hervorgehoben wird nur, wenn PM oder der Director dieser Zeile ohne Hook sind.
-    const localDirector = sorted.find(s => s.role === "director");
+    const pms = perApp(sorted.filter(s => s.role === "pm"));
+    // Ein Director gilt für alle Repos seiner App. Gezeigt wird je App der Director dieser Zeile,
+    // sonst der dieser App; hervorgehoben wird nur, wenn ein PM oder ein Director dieser Zeile ohne Hook ist.
+    const localDirectors = sorted.filter(s => s.role === "director");
     return {
-      id, name: g.name, cells, sessions: sorted, pm, director: localDirector ?? director,
+      id, name: g.name, cells, sessions: sorted, pms, directors: perApp([...localDirectors, ...directors]),
       connected: sorted.filter(s => s.connection === "connected").length,
-      alert: [pm, localDirector].some(h => h?.connection === "no-hook" || h?.connection === "restart-needed"),
+      alert: [...pms, ...localDirectors].some(h => h.connection === "no-hook" || h.connection === "restart-needed"),
       conflicts: sorted.filter(s => s.roleConflict),
     };
   }).sort((a, b) => a.name.localeCompare(b.name));

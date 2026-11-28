@@ -53,8 +53,8 @@ Opening a chat in a repository registers the project. Chats in Git worktrees are
 | Destination | Use it to reach |
 |---|---|
 | `session:<id>` | One specific chat. Copy its address from `list_sessions`. |
-| `pm:<project>` | The project manager for that repository, including after a change of chat. |
-| `director` | The director coordinating work across projects. |
+| `pm:<project>@<app>` | The project manager for that repository in that app, including after a change of chat. Without `@<app>`, the sender's own app. |
+| `director@<app>` | The director of that app, coordinating work across projects. Without `@<app>`, the sender's own app. |
 
 You can create a task, assign it, and check its result on the board. A task can have its own Git worktree. To run an agent, start it explicitly from the task. Read-only mode is the default. A successful task run moves into review. You decide whether the work is complete.
 

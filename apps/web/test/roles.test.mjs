@@ -39,7 +39,7 @@ for (const language of ["de", "en"]) {
       const { buildMatrix } = await server.ssrLoadModule("/src/matrix.ts");
       const row = buildMatrix(withConflict, projects, null).rows.find(r => r.name === "billing");
       assert.deepEqual(row.conflicts?.map(s => s.id), [claimant.id]);
-      assert.equal(row.pm.id, holder.id, "der Inhaber bleibt PM");
+      assert.deepEqual(row.pms.map(s => s.id), [holder.id], "der Inhaber bleibt PM");
       assert.deepEqual(buildMatrix(sessions, projects, null).rows.find(r => r.name === "billing").conflicts, []);
 
       const { Connections } = await server.ssrLoadModule("/src/Connections.tsx");

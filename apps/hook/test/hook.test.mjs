@@ -18,6 +18,13 @@ test("renderMessages nennt Absender, Empfänger und Antwortadresse", () => {
   assert.match(t, /antworten an: session:x1/);
 });
 
+test("#53 renderMessages: Post von einem Claude-Chat beantwortet ein Claude-Chat mit SendMessage, nicht über CrewPip", () => {
+  const fromClaude = [{ ...msgs[0], from: { kind: "session", app: "claude", label: "Claude · crewpip / PM crewpip" } }];
+  assert.match(renderMessages(fromClaude, "claude"), /SendMessage/);
+  assert.doesNotMatch(renderMessages(msgs, "claude"), /SendMessage/, "Absender aus Codex: Antwort über CrewPip");
+  assert.doesNotMatch(renderMessages(fromClaude, "codex"), /SendMessage/, "Empfänger in Codex: Antwort über CrewPip");
+});
+
 test("formatOutput: Claude Code / Codex / Cursor", () => {
   assert.equal(formatOutput("claude", "prompt", { messages: [] }), null);
   assert.equal(formatOutput("claude", "prompt", { messages: msgs }).hookSpecificOutput.hookEventName, "UserPromptSubmit");

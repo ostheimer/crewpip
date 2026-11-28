@@ -61,13 +61,22 @@ export function cwdOf(app, payload, env) {
   return payload.cwd ?? env.CLAUDE_PROJECT_DIR ?? process.cwd();
 }
 
-export function renderMessages(messages) {
+/**
+ * CrewPip vermittelt nur zwischen Apps (#53). Claude Code hat für Post zwischen eigenen Sessions
+ * einen eigenen Weg; eine Antwort an einen Claude-Chat aus Claude lehnt CrewPip ab.
+ */
+const SAME_APP_REPLY = {
+  claude: "Absender aus Claude antwortest du nicht über CrewPip, sondern mit SendMessage (Session über ListAgents finden).",
+};
+
+export function renderMessages(messages, app) {
   const lines = messages.map(
     (m) => `#${m.id} (${m.createdAt})\nvon: ${m.from.label}\nan: ${m.toLabel}\nantworten an: ${m.replyTo}\n\n${m.text}`,
   );
+  const sameApp = SAME_APP_REPLY[app] && messages.some((m) => m.from.kind === "session" && m.from.app === app) ? ` ${SAME_APP_REPLY[app]}` : "";
   return (
     `[CrewPip] ${messages.length === 1 ? "Neue Nachricht" : `${messages.length} neue Nachrichten`} ` +
-    `für deine Session. Antworten über das MCP-Tool crewpip post_message mit dem Ziel aus "antworten an".\n\n` +
+    `für deine Session. Antworten über das MCP-Tool crewpip post_message mit dem Ziel aus "antworten an".${sameApp}\n\n` +
     lines.join("\n\n---\n\n")
   );
 }
@@ -119,7 +128,7 @@ export function formatOutput(app, event, response) {
   const schluesselErlaubt = event === "session-start" || event === "prompt" || (event === "stop" && msgs.length > 0);
   const key = schluesselErlaubt && response?.sessionKey ? response.sessionKey : null;
   if (!msgs.length && !key) return null;
-  const text = [key ? renderSessionKey(key) : null, msgs.length ? renderMessages(msgs) : null].filter(Boolean).join("\n\n---\n\n");
+  const text = [key ? renderSessionKey(key) : null, msgs.length ? renderMessages(msgs, app) : null].filter(Boolean).join("\n\n---\n\n");
   if (app === "cursor") {
     if (event === "session-start") return { additional_context: text };
     if (event === "stop") return { followup_message: text };

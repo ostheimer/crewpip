@@ -61,12 +61,49 @@ Der Absender bekommt seine eigene Nachricht nie. Die Auflösung steht in `target
 | Adresse | Empfänger |
 |---|---|
 | `session:<id>` | genau ein Chat. Die Adresse steht in `list_sessions` und bei jeder Nachricht unter „antworten an“. |
-| `pm:<projekt>` | der Chat mit der Rolle PM in diesem Projekt. Aufgelöst wird bei der Abholung: Gibt es gerade keinen PM, wartet die Nachricht auf den nächsten. |
-| `director` | der Chat mit der Rolle Director, ebenfalls bei der Abholung aufgelöst. |
+| `pm:<projekt>@<app>` | der PM dieses Projekts in dieser App. Aufgelöst wird bei der Abholung: Gibt es gerade keinen, wartet die Nachricht auf den nächsten. |
+| `director@<app>` | der Director dieser App, ebenfalls bei der Abholung aufgelöst. |
+| `pm:<projekt>`, `director` | ohne App: der Inhaber in der App des absendenden Chats. Ein Mensch (Board, HTTP) muss die App nennen. |
 | `project:<name>` | alle Chats eines Repos. |
-| `app:<claude\|codex\|cursor>` | alle Chats einer App, die beim Absenden schon liefen. |
+| `app:<claude\|codex\|cursor\|antigravity>` | alle Chats einer App, die beim Absenden schon liefen. |
 | `all` | alle Chats, die beim Absenden schon liefen. |
 | `human:<name>` | ein Mensch. Die Nachricht bleibt im Board. |
+
+PM und Director gibt es je App; Einzelheiten in [rollen.md](rollen.md).
+
+## Nur zwischen Apps (#53)
+
+CrewPip vermittelt nur zwischen Apps. Post zwischen zwei Chats derselben App lehnt es ab, wenn
+die App nachweislich einen eigenen Weg dafür hat, und nennt diesen Weg in der Fehlermeldung
+(`SAME_APP_ROUTES` in `packages/shared/src/index.ts`). Hat eine App keinen eigenen Weg, stellt
+CrewPip vorerst auch innerhalb dieser App zu. Entscheidung Andreas vom 28.11.2026: „Ablehnen
+mit Hinweis“.
+
+Geprüft am 28.11.2026 an der offiziellen Dokumentation. Gefragt war jeweils, ob ein Chat einem
+anderen, unabhängig gestarteten und laufenden Chat derselben App schreiben kann, nicht nur ein
+Chat seinen eigenen Subagenten:
+
+| App | eigener Weg | Beleg | CrewPip |
+|---|---|---|---|
+| Claude Code | ja: `ListAgents` und `SendMessage` zwischen Sessions auf demselben Rechner, ohne Freischaltung; eine ruhende Session startet beim Empfang einen Turn | [Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) | lehnt ab |
+| Codex | nein: dokumentiert sind nur Subagenten des eigenen Threads; fremde Threads erreicht nur ein externer Client über den App Server | [Subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [App Server](https://developers.openai.com/codex/app-server) | stellt zu |
+| Antigravity | nicht belegt: Subagenten und „peer agents whose ID is known“; ob das unabhängige Gespräche im Agent Manager einschließt, lässt die Doku offen | [Subagents](https://antigravity.google/docs/subagents) | stellt zu |
+| Cursor | nein: nur Subagenten und selbst gestartete Cloud-Agents | [Subagents](https://cursor.com/docs/subagents) | stellt zu |
+
+Folgen im Einzelnen:
+
+- `session:<id>`, `pm:…` und `director…` an einen Claude-Chat aus einem Claude-Chat werden
+  abgelehnt; nichts wird abgelegt. Auch `app:claude` aus Claude wird abgelehnt.
+- `pm:<projekt>` ohne App bedeutet aus Claude deshalb immer einen Umweg und wird abgelehnt; für
+  einen PM in einer anderen App die App anhängen, etwa `pm:firmenwebseiten-at@codex`.
+- Rundrufe (`all`, `project:<name>`) bleiben erlaubt und erreichen weiter alle Apps.
+- Meldungen, die CrewPip selbst verschickt (Ende eines Laufs), sind ausgenommen.
+- Post, die vor #53 abgelegt wurde, wird weiter zugestellt.
+- Bekommt ein Claude-Chat Post von einem anderen Claude-Chat (etwa ältere Post), weist der Hook
+  darauf hin, mit `SendMessage` zu antworten.
+
+Sobald Codex oder Antigravity einen dokumentierten Weg zwischen unabhängigen Chats anbieten,
+kommt ein Eintrag in `SAME_APP_ROUTES` dazu.
 
 ## Zustände
 
@@ -107,7 +144,7 @@ werden nicht verwendet.
 Bögen zwischen zwei Chats und die Liste „Nachrichtenwege der letzten 24 Stunden“ zeigen, wer
 tatsächlich Post ausgetauscht hat: Absender, Empfänger, Anzahl und letzter Zeitpunkt, nie den
 Inhalt. Grundlage sind die Zustellungen (`flows` in `apps/daemon/src/inbox.ts`, HTTP
-`GET /api/flows?hours=24`). Eine Nachricht an `pm:<projekt>` oder `director` zählt deshalb für
+`GET /api/flows?hours=24`). Eine Nachricht an `pm:<projekt>@<app>` oder `director@<app>` zählt deshalb für
 den Chat, der sie abgeholt hat. Nicht abgeholte Post erscheint nicht.
 
 ## Grenzen
