@@ -161,6 +161,19 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   // Ein Claude-Chat „PM kunde“, dem der Mensch die Rolle im Dashboard abgenommen hat.
   ins.run("abgegeben", "claude", "kunde", "kunde", "/p/kunde", "PM kunde", "worker", "PM kunde");
   old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'kunde', 'abgegeben', NULL, 'dashboard')").run();
+  // Ein Codex-Chat „PM kunde“, dem set_role am 26.11. die Rolle zugunsten eines Claude-Chats
+  // abgenommen hat: eine Folge des alten Modells (ein PM über alle Apps), keine Abgabe in Codex.
+  ins.run("cx-kunde", "codex", "kunde", "kunde", "/p/kunde", "PM kunde", null, "PM kunde");
+  old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'kunde', 'cx-kunde', 'abgegeben', 'session:pm-crewpip')").run();
+  // Codex-Chat „PM alt“, der per set_role an einen anderen Codex-Chat abgegeben hat: Abgabe in
+  // derselben App, bleibt geschützt. Der Nachfolger hat die Rolle später im Dashboard verloren.
+  ins.run("cx-alt-a", "codex", "alt", null, "/p/alt", "PM alt", null, "PM alt");
+  ins.run("cx-alt-b", "codex", "alt", null, "/p/alt", "Codex B", null, "Codex B");
+  old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', NULL, 'cx-alt-a', 'cx-alt-b', 'session:pm-crewpip')").run();
+  old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', NULL, 'cx-alt-b', NULL, 'dashboard')").run();
+  // Codex-Chat „PM rueck“, beim Umzug beendet; kehrt danach zurück.
+  ins.run("cx-rueck", "codex", "rueck", null, "/p/rueck", "PM rueck", null, "PM rueck");
+  old.exec("UPDATE sessions SET ended_at = '2026-11-28T17:30:00Z', status = 'ended' WHERE id = 'cx-rueck'");
   ins.run("codex-chat", "codex", "kunde", "kunde", "/p/kunde", "Codex-Arbeitschat", null, "Codex-Arbeitschat");
   ins.run("claude-chat", "claude", "kunde", "kunde", "/p/kunde", "Claude-Arbeitschat", null, "Claude-Arbeitschat");
   old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'fw', NULL, 'pm-claude', 'name')").run();
@@ -183,6 +196,10 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   assert.equal(sess(inbox, "pm-codex").role, "pm", "freie Codex-Rolle fällt an den Chat mit passendem Namen");
   assert.equal(sess(inbox, "pm-codex").roleConflict, null);
   assert.equal(sess(inbox, "abgegeben").role, "worker", "eine ausdrückliche Abgabe bleibt bestehen");
+  assert.equal(sess(inbox, "cx-kunde").role, "pm", "eine Übergabe in eine andere App ist keine Abgabe in Codex");
+  assert.equal(sess(inbox, "cx-alt-a").role, null, "eine Abgabe an einen Chat derselben App bleibt bestehen");
+  inbox.upsertSession({ id: "cx-rueck", app: "codex", cwd: "/p/rueck", name: "PM rueck" });
+  assert.equal(sess(inbox, "cx-rueck").role, "pm", "ein beim Umzug beendeter Chat wird bei seiner Rückkehr ausgewertet");
 
   assert.deepEqual(inbox.message(fromCodex)?.to, { kind: "pm", project: "firmenwebseiten-at", app: "codex" });
   assert.deepEqual(inbox.message(fromClaude)?.to, { kind: "pm", project: "fw", app: "claude" });

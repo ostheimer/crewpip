@@ -275,4 +275,19 @@ export const MIGRATIONS: Migration[] = [
           AND (c.actor = 'dashboard' OR c.actor LIKE 'session:%'))`);
     },
   },
+  {
+    id: "0013-rollen-je-app-nachtrag",
+    title: "Übergaben in eine andere App gelten nicht als Abgabe der eigenen App-Rolle (#53)",
+    up: (db) => {
+      // 0012 hat ausdrückliche Abgaben (Dashboard, set_role) geschützt. Vor #53 gab es aber einen
+      // PM über alle Apps: Ging die Rolle per set_role an einen Chat einer anderen App, hat der
+      // abgebende Chat seine App-Rolle nie abgegeben. Solche Chats werten ihren Namen neu aus;
+      // geschützt bleibt nur eine Abgabe ohne Nachfolger oder an einen Chat derselben App.
+      // Auch beendete Chats: Sie werten ihren Namen aus, sobald sie sich zurückmelden.
+      db.exec(`UPDATE sessions SET role_claim = NULL WHERE (role IS NULL OR role NOT IN ('pm', 'director'))
+        AND NOT EXISTS (SELECT 1 FROM role_changes c WHERE c.from_session = sessions.id AND c.role IN ('pm', 'director')
+          AND (c.actor = 'dashboard' OR c.actor LIKE 'session:%')
+          AND (c.to_session IS NULL OR (SELECT t.app FROM sessions t WHERE t.id = c.to_session) = sessions.app))`);
+    },
+  },
 ];
