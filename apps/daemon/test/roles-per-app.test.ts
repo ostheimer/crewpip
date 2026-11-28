@@ -161,6 +161,10 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   // Ein Claude-Chat „PM kunde“, dem der Mensch die Rolle im Dashboard abgenommen hat.
   ins.run("abgegeben", "claude", "kunde", "kunde", "/p/kunde", "PM kunde", "worker", "PM kunde");
   old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'kunde', 'abgegeben', NULL, 'dashboard')").run();
+  // Ein Codex-Chat „PM kunde“, dem set_role am 26.11. die Rolle zugunsten eines Claude-Chats
+  // abgenommen hat: eine Folge des alten Modells (ein PM über alle Apps), keine Abgabe in Codex.
+  ins.run("cx-kunde", "codex", "kunde", "kunde", "/p/kunde", "PM kunde", null, "PM kunde");
+  old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'kunde', 'cx-kunde', 'abgegeben', 'session:pm-crewpip')").run();
   ins.run("codex-chat", "codex", "kunde", "kunde", "/p/kunde", "Codex-Arbeitschat", null, "Codex-Arbeitschat");
   ins.run("claude-chat", "claude", "kunde", "kunde", "/p/kunde", "Claude-Arbeitschat", null, "Claude-Arbeitschat");
   old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'fw', NULL, 'pm-claude', 'name')").run();
@@ -183,6 +187,7 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   assert.equal(sess(inbox, "pm-codex").role, "pm", "freie Codex-Rolle fällt an den Chat mit passendem Namen");
   assert.equal(sess(inbox, "pm-codex").roleConflict, null);
   assert.equal(sess(inbox, "abgegeben").role, "worker", "eine ausdrückliche Abgabe bleibt bestehen");
+  assert.equal(sess(inbox, "cx-kunde").role, "pm", "eine Übergabe in eine andere App ist keine Abgabe in Codex");
 
   assert.deepEqual(inbox.message(fromCodex)?.to, { kind: "pm", project: "firmenwebseiten-at", app: "codex" });
   assert.deepEqual(inbox.message(fromClaude)?.to, { kind: "pm", project: "fw", app: "claude" });
