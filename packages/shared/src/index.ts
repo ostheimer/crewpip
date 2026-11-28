@@ -362,12 +362,19 @@ export type WsEvent =
 
 // ---- Hilfsfunktionen für Ziele ---------------------------------------------
 
-/** "<rest>@<app>" zerlegen; ohne "@" bleibt app leer, eine unbekannte App wirft. */
-function splitApp(rest: string, raw: string): { rest: string; app?: AppKind } {
+/**
+ * "<rest>@<app>" zerlegen; ohne "@" bleibt app leer. Ein unbekannter Zusatz wirft, außer bei
+ * lenient: Dann gehört er zum Projektnamen (Projekte heißen wie ihr Ordner und dürfen "@"
+ * enthalten; Post von vor #53 trägt keine App).
+ */
+function splitApp(rest: string, raw: string, lenient = false): { rest: string; app?: AppKind } {
   const i = rest.lastIndexOf("@");
   if (i < 0) return { rest };
   const app = rest.slice(i + 1).trim().toLowerCase();
-  if (!(app in APP_LABELS) || app === "other") throw new Error(`Unbekannte App in "${raw}" (erlaubt: @claude, @cursor, @codex, @antigravity)`);
+  if (!(app in APP_LABELS) || app === "other") {
+    if (lenient) return { rest };
+    throw new Error(`Unbekannte App in "${raw}" (erlaubt: @claude, @cursor, @codex, @antigravity)`);
+  }
   const head = rest.slice(0, i).trim();
   if (!head) throw new Error(`Leeres Ziel: "${raw}"`);
   return { rest: head, app: app as AppKind };
@@ -395,7 +402,7 @@ export function parseTarget(raw: string): Target {
       if (!(rest in APP_LABELS)) throw new Error(`Unbekannte App: "${rest}"`);
       return { kind: "app", app: rest as AppKind };
     case "pm": {
-      const { rest: project, app } = splitApp(rest, raw);
+      const { rest: project, app } = splitApp(rest, raw, true);
       return app ? { kind: "pm", project, app } : { kind: "pm", project };
     }
     case "human":

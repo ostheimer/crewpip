@@ -539,6 +539,8 @@ export class Inbox extends EventEmitter<InboxEvents> {
       if (!row.role) this.setRole(id, "worker", "name");
       return;
     }
+    // Ohne bekannte App gibt es keine Adresse pm:<projekt>@<app> (#53).
+    if (row.app === "other") return;
     const others = this.liveInScope(claimed, row.project_id, row.app).filter((r) => r.id !== id);
     if (others.some((r) => r.role === claimed)) return;
     if (others.some((r) => roleFromName(this.effectiveName(r)) === claimed)) return;
@@ -780,6 +782,11 @@ export class Inbox extends EventEmitter<InboxEvents> {
     const body = text.trim();
     if (!body) throw new Error("Leere Nachricht");
     let to = parseTarget(toRaw);
+    // Beim Lesen gilt ein unbekannter Zusatz nach "@" als Teil des Projektnamens (Altpost von vor
+    // #53); beim Ablegen ist er ein Tippfehler in der App.
+    if (to.kind === "pm" && !to.app && to.project.includes("@")) {
+      throw new Error(`Unbekannte App in "${toRaw}" (erlaubt: @claude, @cursor, @codex, @antigravity; Projektnamen mit @ zusätzlich mit App, etwa pm:foo@bar@codex)`);
+    }
     if (to.kind === "session" && !this.sessionRow(to.id)) throw new Error(`Unbekannte Session: ${to.id}`);
     if (to.kind === "human" && !HUMAN_NAME.test(to.name)) throw new Error(`Ungültiger Name: "${to.name}"`);
     const sender = "sessionId" in from ? this.sessionRow(from.sessionId) : undefined;

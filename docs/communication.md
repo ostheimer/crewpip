@@ -60,8 +60,14 @@ receives its own message. Resolution happens in `targetSessions` and `pendingFor
 | Address | Recipient |
 |---|---|
 | `session:<id>` | exactly one chat. The address is listed by `list_sessions` and shown as “reply to” on every message. |
-| `pm:<project>` | the chat with the PM role in this project. Resolved at pickup: if there is no PM right now, the message waits for the next one. |
-| `director` | the chat with the Director role, also resolved at pickup. |
+| `pm:<project>@<app>` | the PM of this project in this app. Resolved at pickup: if there is none right now, the message waits for the next one. |
+| `director@<app>` | the director of this app, also resolved at pickup. |
+| `pm:<project>`, `director` | without an app: the holder in the sending chat's app. A person (board, HTTP) must name the app. |
+
+CrewPip only relays between apps: it refuses messages between two Claude chats, because Claude
+Code has its own cross-session messaging (`ListAgents`, `SendMessage`). Codex, Cursor and
+Antigravity have no documented equivalent, so CrewPip still delivers within those apps. Sources,
+limits and details: [kommunikation.md](kommunikation.md), section “Nur zwischen Apps”.
 | `project:<name>` | all chats in a repository. |
 | `app:<claude\|codex\|cursor>` | all chats of one app that were already running when the message was sent. |
 | `all` | all chats that were already running when the message was sent. |
@@ -104,7 +110,7 @@ These are CrewPip's own neutral symbols; Anthropic, OpenAI, Anysphere and Google
 Arcs between two chats and the list “Message paths in the last 24 hours” show who actually
 exchanged messages: sender, recipient, count and last time, never the content. They are based on
 deliveries (`flows` in `apps/daemon/src/inbox.ts`, HTTP `GET /api/flows?hours=24`). A message to
-`pm:<project>` or `director` therefore counts for the chat that picked it up. Messages nobody
+`pm:<project>@<app>` or `director@<app>` therefore counts for the chat that picked it up. Messages nobody
 picked up do not appear.
 
 ## Limits

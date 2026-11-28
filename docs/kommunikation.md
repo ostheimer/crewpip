@@ -102,6 +102,19 @@ Folgen im Einzelnen:
 - Bekommt ein Claude-Chat Post von einem anderen Claude-Chat (etwa ältere Post), weist der Hook
   darauf hin, mit `SendMessage` zu antworten.
 
+Grenzen des Claude-Wegs laut derselben Seite, die CrewPip nicht ausgleicht:
+
+- Erst ab Claude Code v2.1.224 (natives Windows v2.1.234).
+- `SendMessage` erreicht nur laufende Sessions. Eine Rollenadresse, die auf den nächsten Inhaber
+  wartet oder einen Neustart übersteht, gibt es dort nicht; das leistet `pm:<projekt>@<app>` nur
+  zwischen Apps.
+- Je nach Berechtigungsmodus hält die empfangende Session eine Nachricht zur Freigabe zurück
+  (`crossSessionInbound`). In der Desktop-App und in VS Code kann der Freigabedialog nicht
+  erscheinen; zurückgehaltene Nachrichten verfallen dann nach `dialogExpiry`.
+
+Wer innerhalb von Claude einen PM erreichen will, der gerade nicht läuft, hinterlegt die Sache
+deshalb im zuständigen Issue oder schreibt, sobald der PM wieder läuft.
+
 Sobald Codex oder Antigravity einen dokumentierten Weg zwischen unabhängigen Chats anbieten,
 kommt ein Eintrag in `SAME_APP_ROUTES` dazu.
 

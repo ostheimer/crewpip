@@ -158,6 +158,9 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   ins.run("pm-codex", "codex", "firmenwebseiten-at", "fw", "/p/firmenwebseiten-at", "Session 10:02", null, "PM firmenwebseiten-at");
   old.exec("UPDATE sessions SET name_source = 'auto' WHERE id = 'pm-codex'");
   ins.run("dir-claude", "claude", "zentrale", null, "/p/zentrale", "Director", "director", "Director");
+  // Ein Claude-Chat „PM kunde“, dem der Mensch die Rolle im Dashboard abgenommen hat.
+  ins.run("abgegeben", "claude", "kunde", "kunde", "/p/kunde", "PM kunde", "worker", "PM kunde");
+  old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'kunde', 'abgegeben', NULL, 'dashboard')").run();
   ins.run("codex-chat", "codex", "kunde", "kunde", "/p/kunde", "Codex-Arbeitschat", null, "Codex-Arbeitschat");
   ins.run("claude-chat", "claude", "kunde", "kunde", "/p/kunde", "Claude-Arbeitschat", null, "Claude-Arbeitschat");
   old.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES ('pm', 'fw', NULL, 'pm-claude', 'name')").run();
@@ -165,6 +168,7 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   const fromCodex = Number(msg.run("session", "codex-chat", "codex", "kunde", "Codex-Arbeitschat", "pm:firmenwebseiten-at", "wartet, von Codex").lastInsertRowid);
   const fromClaude = Number(msg.run("session", "claude-chat", "claude", "kunde", "Claude-Arbeitschat", "pm:fw", "wartet, von Claude").lastInsertRowid);
   const fromHuman = Number(msg.run("human", "Andreas", null, null, "Andreas", "director", "wartet, vom Menschen").lastInsertRowid);
+  const fromOther = Number(msg.run("session", "fremd", "other", "kunde", "fremd", "pm:kunde", "wartet, von unbekannter App").lastInsertRowid);
   const done = Number(msg.run("session", "codex-chat", "codex", "kunde", "Codex-Arbeitschat", "pm:fw", "schon zugestellt").lastInsertRowid);
   old.prepare("INSERT INTO deliveries(message_id, session_id, method, at) VALUES (?, 'pm-claude', 'mcp-read', '2026-11-27T10:00:00Z')").run(done);
   old.close();
@@ -178,6 +182,7 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   assert.equal(sess(inbox, "dir-claude").role, "director");
   assert.equal(sess(inbox, "pm-codex").role, "pm", "freie Codex-Rolle fällt an den Chat mit passendem Namen");
   assert.equal(sess(inbox, "pm-codex").roleConflict, null);
+  assert.equal(sess(inbox, "abgegeben").role, "worker", "eine ausdrückliche Abgabe bleibt bestehen");
 
   assert.deepEqual(inbox.message(fromCodex)?.to, { kind: "pm", project: "firmenwebseiten-at", app: "codex" });
   assert.deepEqual(inbox.message(fromClaude)?.to, { kind: "pm", project: "fw", app: "claude" });
@@ -186,6 +191,8 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   assert.deepEqual(pendingIds(inbox, "pm-claude"), [fromClaude]);
   assert.deepEqual(pendingIds(inbox, "dir-claude"), [fromHuman]);
   assert.equal(inbox.message(done)?.deliveries.length, 1, "zugestellte Post bleibt unverändert");
+  assert.deepEqual(inbox.message(fromOther)?.to, { kind: "pm", project: "kunde", app: "claude" }, "keine unlesbare Adresse @other");
+  assert.doesNotThrow(() => inbox.recent(), "Verlauf bleibt lesbar");
   assert.equal(inbox.roleChanges().find((c) => c.toSession === "pm-claude")?.app, "claude", "Protokoll kennt die App");
 });
 
@@ -197,4 +204,20 @@ test("#53 Review: Ein Chat ohne bekannte App nennt die App ausdrücklich; nichts
   assert.equal(inbox.recent().length, 0, "nichts abgelegt, Verlauf bleibt lesbar");
   const m = inbox.post({ sessionId: "fremd" }, "pm:firmenwebseiten-at@codex", "mit App");
   assert.deepEqual(pendingIds(inbox, "pm-codex"), [m.id]);
+});
+
+test("#53 Review: Ein Chat ohne bekannte App bekommt PM oder Director nicht aus dem Namen", () => {
+  const { inbox } = setup();
+  inbox.upsertSession({ id: "o", app: "other", cwd: "/p/x", name: "PM x" });
+  inbox.upsertSession({ id: "d", app: "other", cwd: "/p/y", name: "Director" });
+  inbox.syncNameRoles();
+  assert.equal(sess(inbox, "o").role, null);
+  assert.equal(sess(inbox, "d").role, null);
+});
+
+test("#53 Review: Altpost an einen Projektnamen mit @ bleibt lesbar; neue Post mit unbekannter App wird abgelehnt", () => {
+  const { db, inbox } = firma();
+  db.prepare("INSERT INTO messages(from_kind, from_id, from_name, to_target, text) VALUES ('human', 'A', 'A', 'pm:foo@bar', 'alt')").run();
+  assert.doesNotThrow(() => inbox.recent());
+  assert.throws(() => inbox.post({ sessionId: "codex-chat" }, "pm:firmenwebseiten-at@codx", "Tippfehler"), /Unbekannte App/);
 });

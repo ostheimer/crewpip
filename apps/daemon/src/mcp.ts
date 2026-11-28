@@ -69,7 +69,7 @@ function renderSessions(all: Session[], self: Session | null): string {
         `  ${s.id === self?.id ? "*" : "-"} ${APP_LABELS[s.app]} / ${s.name}` +
           `${s.role ? `  [${ROLE_LABELS[s.role]}]` : ""}` +
           `${s.worktree ? `  worktree=${s.worktree}` : ""}  status=${s.status}  verbindung=${CONNECTION_WORDS[s.connection]}` +
-          `  Ziel: ${s.role === "director" ? `director@${s.app}` : s.role === "pm" ? `pm:${s.projectId}@${s.app}` : `session:${s.id}`}`,
+          `  Ziel: ${s.app === "other" ? `session:${s.id}` : s.role === "director" ? `director@${s.app}` : s.role === "pm" ? `pm:${s.projectId}@${s.app}` : `session:${s.id}`}`,
       );
       if (s.roleConflict) {
         const role = ROLE_LABELS[s.roleConflict.role];

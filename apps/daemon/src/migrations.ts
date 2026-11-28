@@ -255,6 +255,8 @@ export const MIGRATIONS: Migration[] = [
       };
       const update = db.prepare("UPDATE messages SET to_target = ? WHERE id = ?");
       for (const m of waiting) {
+        // "other" ist keine adressierbare App (parseTarget lehnt @other ab): wie ohne App behandeln.
+        if (m.from_app === "other") m.from_app = null;
         const role = m.to_target === "director" ? "director" : "pm";
         const rows = live(m.to_target);
         const holder = rows.find((r) => r.role === role)?.app ?? null;
@@ -266,8 +268,11 @@ export const MIGRATIONS: Migration[] = [
 
       // Namen lebender Chats ohne PM- oder Director-Rolle beim nächsten Abgleich neu auswerten:
       // Freie App-Rollen fallen so an Chats mit passendem Namen in ihrer App. Heutige Inhaber
-      // behalten ihre Rolle; sie gilt künftig in ihrer App.
-      db.exec("UPDATE sessions SET role_claim = NULL WHERE ended_at IS NULL AND (role IS NULL OR role NOT IN ('pm', 'director'))");
+      // behalten ihre Rolle; sie gilt künftig in ihrer App. Hat ein Mensch oder Chat einem Chat
+      // PM oder Director ausdrücklich abgenommen (Dashboard, set_role), bleibt das bestehen.
+      db.exec(`UPDATE sessions SET role_claim = NULL WHERE ended_at IS NULL AND (role IS NULL OR role NOT IN ('pm', 'director'))
+        AND NOT EXISTS (SELECT 1 FROM role_changes c WHERE c.from_session = sessions.id AND c.role IN ('pm', 'director')
+          AND (c.actor = 'dashboard' OR c.actor LIKE 'session:%'))`);
     },
   },
 ];
