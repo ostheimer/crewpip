@@ -63,7 +63,7 @@ function renderSessions(all: Session[], self: Session | null): string {
         `  ${s.id === self?.id ? "*" : "-"} ${APP_LABELS[s.app]} / ${s.name}` +
           `${s.role ? `  [${ROLE_LABELS[s.role]}]` : ""}` +
           `${s.worktree ? `  worktree=${s.worktree}` : ""}  status=${s.status}  verbindung=${CONNECTION_WORDS[s.connection]}` +
-          `  Ziel: ${s.role === "director" ? "director" : s.role === "pm" ? `pm:${s.projectId}` : `session:${s.id}`}`,
+          `  Ziel: ${s.role === "director" ? `director@${s.app}` : s.role === "pm" ? `pm:${s.projectId}@${s.app}` : `session:${s.id}`}`,
       );
       if (s.roleConflict) {
         const role = ROLE_LABELS[s.roleConflict.role];
@@ -76,10 +76,13 @@ function renderSessions(all: Session[], self: Session | null): string {
   lines.push(
     "",
     "Weitere Ziele: all, app:claude, app:cursor, app:codex, app:antigravity, human:<name>.",
-    "pm:<projekt> und director folgen der Rolle, nicht der Sitzung: Sie erreichen auch den,",
-    "der die Rolle erst später übernimmt, und überstehen einen Neustart.",
+    "PM und Director gibt es je App: pm:<projekt>@<app> und director@<app>. Ohne @<app> meinen",
+    "pm:<projekt> und director die eigene App. Rollenziele folgen der Rolle, nicht der Sitzung: Sie",
+    "erreichen auch den, der die Rolle erst später übernimmt, und überstehen einen Neustart.",
+    "CrewPip vermittelt nur zwischen Apps. Post an einen Claude-Chat aus Claude lehnt es ab; dafür hat",
+    "Claude Code ListAgents und SendMessage (docs/kommunikation.md).",
     "verbindung=ohne-hook, neustart-noetig oder veraltet: Post erreicht diesen Chat nicht von selbst (docs/verbindung.md).",
-    "Konflikt: CrewPip hängt PM oder Director nur beim Claude-Vorrang selbst um (genau ein Claude-Anwärter, docs/rollen.md). Sonst umhängen mit set_role (Inhaber, Director oder PM crewpip) oder im Dashboard.",
+    "Konflikt: zwei Chats derselben App beanspruchen dieselbe Rolle. CrewPip hängt nicht selbst um; umhängen mit set_role (Inhaber, Director oder PM crewpip) oder im Dashboard.",
   );
   return lines.join("\n");
 }
@@ -156,7 +159,10 @@ export function createMcpServer(
       description:
         "Hinterlässt eine Nachricht für andere Sessions oder Menschen. Ziel (to): " +
         '"session:<id>" (eine bestimmte Session, ids über list_sessions), "project:<name>" (alle Sessions eines Projekts), ' +
-        '"app:claude|cursor|codex|antigravity", "pm:<projekt>" (wer dort gerade PM ist), "director", "all", oder "human:<name>". ' +
+        '"app:claude|cursor|codex|antigravity", "pm:<projekt>@<app>" (wer dort gerade PM in dieser App ist), ' +
+        '"director@<app>", "all", oder "human:<name>". PM und Director gibt es je App; ohne @<app> ist die eigene App gemeint. ' +
+        "CrewPip vermittelt nur zwischen Apps: Post an einen Chat derselben App wird abgelehnt, wenn die App einen eigenen Weg hat " +
+        "(Claude Code: ListAgents und SendMessage). " +
         'Zum Antworten den Wert aus "antworten an" verwenden.',
       inputSchema: { cwd: cwdParam, session_key: keyParam, to: z.string().min(1), text: z.string().min(1).describe("Nachrichtentext, Markdown erlaubt") },
     },
@@ -226,10 +232,11 @@ export function createMcpServer(
     {
       title: "Rolle umhängen",
       description:
-        "Gibt einem Chat die Rolle PM (pm:<projekt>), Director (director) oder Worker, oder nimmt sie ihm (none). " +
-        "Es gibt je Projekt genau einen PM und insgesamt einen Director; der bisherige Inhaber verliert die Rolle, " +
-        "wartende Post an die Rollenadresse geht an den neuen. Erlaubt nur dem aktuellen PM des Projekts " +
-        "(nicht für Director), dem Director und dem PM crewpip. Jede Änderung wird protokolliert. " +
+        "Gibt einem Chat die Rolle PM (pm:<projekt>@<app>), Director (director@<app>) oder Worker, oder nimmt sie ihm (none). " +
+        "Es gibt je Projekt und App genau einen PM und je App einen Director; die Rolle gilt in der App des Ziel-Chats, " +
+        "der bisherige Inhaber dort verliert sie, wartende Post an die Rollenadresse geht an den neuen. Erlaubt nur dem " +
+        "aktuellen PM des Projekts in derselben App (nicht für Director), einem Director und einem PM crewpip. " +
+        "Jede Änderung wird protokolliert. " +
         "Nur mit Entscheidung des Menschen umhängen und diese im Issue vermerken.",
       inputSchema: {
         cwd: cwdParam,
@@ -247,18 +254,18 @@ export function createMcpServer(
       if (!inbox.mayAssignRole(self, target, next)) {
         return fail(
           `Abgelehnt: ${self.label} darf die Rolle von ${target.label} nicht ändern. Erlaubt sind der aktuelle PM ` +
-            `dieses Projekts (nicht für Director), der Director und der PM crewpip. Bitte einen von ihnen darum.`,
+            `dieses Projekts in derselben App (nicht für Director), ein Director und ein PM crewpip. Bitte einen von ihnen darum.`,
         );
       }
-      const before = inbox.sessions().find((s) => s.id !== target.id && next && (next === "pm" || next === "director") && s.role === next && (next === "director" || s.projectId === target.projectId));
+      const before = inbox.sessions().find((s) => s.id !== target.id && s.app === target.app && next && (next === "pm" || next === "director") && s.role === next && (next === "director" || s.projectId === target.projectId));
       let after;
       try {
         after = inbox.setRole(target.id, next, `session:${self.id}`);
       } catch (e) {
-        // Zum Beispiel der Claude-Vorrang (#48): die Meldung erklärt, was zu tun ist.
+        // Zum Beispiel eine beendete Session: die Meldung erklärt, was zu tun ist.
         return fail((e as Error).message);
       }
-      const address = next === "pm" ? `pm:${after.projectId}` : next === "director" ? "director" : null;
+      const address = next === "pm" ? `pm:${after.projectId}@${after.app}` : next === "director" ? `director@${after.app}` : null;
       const text =
         `${after.label}: Rolle ${next ? ROLE_LABELS[next] : "keine"}` +
         (before ? ` (bisher bei ${before.label})` : "") +

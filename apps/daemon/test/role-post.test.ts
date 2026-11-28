@@ -6,6 +6,7 @@ import { Board } from "../src/board.js";
 
 // Regressionstests Issue #44: Post an eine Rolle wird genau einmal zugestellt, auch wenn die
 // Rolle danach an eine andere Session geht (gleicher Chat nach Neustart oder anderer Chat).
+// Seit #53 gibt es PM und Director je App; der Absender schreibt deshalb ausdrücklich an Claude.
 
 function setup() {
   const db = openDb(":memory:");
@@ -15,7 +16,7 @@ function setup() {
 
 for (const [fall, nachfolger] of [
   ["gleicher Chat nach Neustart", { id: "pm-neu", app: "claude" as const, cwd: "/p/crewpip" }],
-  ["anderer Chat", { id: "pm-codex", app: "codex" as const, cwd: "/p/crewpip/.claude/worktrees/x" }],
+  ["anderer Chat", { id: "pm-zwei", app: "claude" as const, cwd: "/p/crewpip/.claude/worktrees/x" }],
 ] as const) {
   test(`#44 Rollen-Post an pm: kommt nach Rollenwechsel (${fall}) nicht erneut`, () => {
     const { inbox } = setup();
@@ -23,14 +24,14 @@ for (const [fall, nachfolger] of [
     inbox.upsertSession({ id: "pm-alt", app: "claude", cwd: "/p/crewpip" });
     inbox.setRole("pm-alt", "pm", "Test");
 
-    const alt = inbox.post({ sessionId: "absender" }, "pm:crewpip", "Schon zugestellt");
+    const alt = inbox.post({ sessionId: "absender" }, "pm:crewpip@claude", "Schon zugestellt");
     assert.deepEqual(inbox.take("pm-alt", "hook-prompt").map((m) => m.id), [alt.id]);
 
     // Rolle wechselt: alte Session endet, Nachfolger übernimmt die Rolle
     inbox.endSession("pm-alt");
     inbox.upsertSession(nachfolger);
     inbox.setRole(nachfolger.id, "pm", "Test");
-    const neu = inbox.post({ sessionId: "absender" }, "pm:crewpip", "Noch nicht zugestellt");
+    const neu = inbox.post({ sessionId: "absender" }, "pm:crewpip@claude", "Noch nicht zugestellt");
 
     assert.deepEqual(inbox.pendingFor(nachfolger.id).map((m) => m.id), [neu.id], "nur die noch nicht zugestellte Post");
     assert.deepEqual(inbox.message(alt.id)?.pending, [], "zugestellte Rollen-Post wartet auf niemanden mehr");
@@ -44,11 +45,11 @@ test("#44 Director-Post kommt nach Rollenwechsel nicht erneut, wartende schon", 
   inbox.upsertSession({ id: "absender", app: "codex", cwd: "/p/werkstatt" });
   inbox.upsertSession({ id: "dir-alt", app: "claude", cwd: "/p/zentrale" });
   inbox.setRole("dir-alt", "director", "Test");
-  const alt = inbox.post({ sessionId: "absender" }, "director", "Schon zugestellt");
+  const alt = inbox.post({ sessionId: "absender" }, "director@claude", "Schon zugestellt");
   inbox.take("dir-alt", "mcp-read");
   inbox.endSession("dir-alt");
 
-  const wartend = inbox.post({ sessionId: "absender" }, "director", "Wartet auf den neuen Director");
+  const wartend = inbox.post({ sessionId: "absender" }, "director@claude", "Wartet auf den neuen Director");
   inbox.upsertSession({ id: "dir-neu", app: "claude", cwd: "/p/zentrale" });
   inbox.setRole("dir-neu", "director", "Test");
   assert.deepEqual(inbox.pendingFor("dir-neu").map((m) => m.id), [wartend.id]);

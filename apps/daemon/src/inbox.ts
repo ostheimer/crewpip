@@ -20,7 +20,7 @@ import {
   type Target,
   APP_LABELS,
   ROLE_ADMIN_PROJECT,
-  ROLE_LABELS,
+  SAME_APP_ROUTES,
   roleFromName,
   formatTarget,
   parseTarget,
@@ -194,21 +194,33 @@ export function connectionOf(
   return activity && activity.pid === r.pid && turnWithoutHook(activity, now) ? "restart-needed" : "no-hook";
 }
 
-/** Akteur im Protokoll role_changes für automatische Wechsel durch den Claude-Vorrang (#48). */
-export const CLAUDE_PRIORITY = "automatisch: Claude-Vorrang";
-
-/** Dieselben dynamischen Ziele gelten für Posteingang und die lesende Chatansicht. */
+/**
+ * Dieselben dynamischen Ziele gelten für Posteingang und die lesende Chatansicht. Rollenpost
+ * trägt seit #53 die App ("pm:<projekt>@<app>", "director@<app>") und erreicht nur den Inhaber
+ * in dieser App.
+ */
 const SESSION_TARGETS = `(m.to_target = ? OR m.to_target IN (?, ?)
   OR (m.to_target IN (?, 'all') AND m.created_at >= ?)
   OR (? = 'pm' AND m.to_target IN (?, ?))
-  OR (? = 'director' AND m.to_target = 'director'))`;
+  OR (? = 'director' AND m.to_target = ?))`;
 /** Rollenadressen haben genau einen Empfänger; ihre Post wird einmal zugestellt, nicht je Session. */
-const ROLE_TARGET = `(m.to_target = 'director' OR m.to_target LIKE 'pm:%')`;
+const ROLE_TARGET = `(m.to_target = 'director' OR m.to_target LIKE 'director@%' OR m.to_target LIKE 'pm:%')`;
 function targetParams(s: SessionRow, board: Board): string[] {
   const id = s.project_id ?? s.project;
   const alias = board.projectAddressId(s.project) === id ? s.project : id;
   return [`session:${s.id}`, `project:${id}`, `project:${alias}`, `app:${s.app}`, s.started_at,
-    s.role ?? "", `pm:${id}`, `pm:${alias}`, s.role ?? ""];
+    s.role ?? "", `pm:${id}@${s.app}`, `pm:${alias}@${s.app}`, s.role ?? "", `director@${s.app}`];
+}
+
+/** Fehlermeldung für Post zwischen zwei Chats derselben App, sofern die App einen eigenen Weg hat (#53). */
+function sameAppRefusal(app: AppKind, to: string): string | null {
+  const route = SAME_APP_ROUTES[app];
+  if (!route) return null;
+  const others = (Object.keys(APP_LABELS) as AppKind[]).filter((a) => a !== app && a !== "other").map((a) => `@${a}`).join(", ");
+  return (
+    `Abgelehnt: ${to} liegt in ${APP_LABELS[app]} wie du selbst. CrewPip vermittelt nur zwischen Apps. ${route} ` +
+    `Für einen PM oder Director in einer anderen App die App anhängen, etwa pm:<projekt>@codex oder director@codex (${others}).`
+  );
 }
 
 function timeLabel(iso: string): string {
@@ -221,9 +233,9 @@ export function targetLabel(t: Target, resolveSession?: (id: string) => string |
     case "all":
       return "alle";
     case "pm":
-      return `PM von ${t.project}`;
+      return t.app ? `${APP_LABELS[t.app]}-PM von ${t.project}` : `PM von ${t.project}`;
     case "director":
-      return "den Director";
+      return t.app ? `den ${APP_LABELS[t.app]}-Director` : "den Director";
     case "session":
       return resolveSession?.(t.id) ?? `Session ${t.id.slice(0, 8)}`;
     case "project":
@@ -370,8 +382,8 @@ export class Inbox extends EventEmitter<InboxEvents> {
     else {
       if (existing?.ended_at && (existing.role === "director" || existing.role === "pm")) {
         const occupied = this.db.prepare(
-          "SELECT 1 FROM sessions WHERE id <> ? AND ended_at IS NULL AND role = ? AND (role = 'director' OR project_id = ?)",
-        ).get(s.id, existing.role, proj.id);
+          "SELECT 1 FROM sessions WHERE id <> ? AND ended_at IS NULL AND role = ? AND app = ? AND (role = 'director' OR project_id = ?)",
+        ).get(s.id, existing.role, s.app, proj.id);
         if (occupied) this.setRole(s.id, null, "system");
       }
       this.claimFromName(s.id);
@@ -386,7 +398,6 @@ export class Inbox extends EventEmitter<InboxEvents> {
         this.endSession(r.id);
       }
     }
-    this.preferClaude();
     this.emit("sessions");
     return this.toSession(this.sessionRow(s.id)!);
   }
@@ -435,9 +446,8 @@ export class Inbox extends EventEmitter<InboxEvents> {
     this.db.prepare("UPDATE sessions SET ended_at = ?, status = 'ended' WHERE id = ? AND ended_at IS NULL").run(new Date().toISOString(), id);
     // Wird eine Rolle frei, bekommt sie ein Chat, der sie als einziger per Namen beansprucht.
     if (before && !before.ended_at && (before.role === "pm" || before.role === "director")) {
-      for (const r of this.liveInScope(before.role, before.project_id)) this.claimFromName(r.id, true);
+      for (const r of this.liveInScope(before.role, before.project_id, before.app)) this.claimFromName(r.id, true);
     }
-    this.preferClaude();
     this.emit("sessions");
   }
 
@@ -446,7 +456,6 @@ export class Inbox extends EventEmitter<InboxEvents> {
     if (!clean) throw new Error("Leerer Name");
     this.db.prepare("UPDATE sessions SET name = ?, name_source = 'override' WHERE id = ?").run(clean, id);
     this.claimFromName(id);
-    this.preferClaude();
     const row = this.sessionRow(id);
     if (!row) throw new Error("Unbekannte Session");
     this.board.emit("projects");
@@ -455,28 +464,25 @@ export class Inbox extends EventEmitter<InboxEvents> {
   }
 
   /**
-   * Rolle ausdrücklich setzen (Dashboard, set_role, mitgegebene Rolle). Es gibt je Projekt nur
-   * einen PM und insgesamt nur einen Director; die Vergabe nimmt der bisherigen aktiven Session
-   * die Rolle ab. Jede Änderung wird mit Akteur protokolliert (role_changes).
-   *
-   * Ausdrückliche Wechsel (Dashboard, set_role) an einem Claude-Anwärter vorbei lehnt der
-   * Claude-Vorrang ab (#48), sonst kippte preferClaude sie beim nächsten Abgleich zurück.
+   * Rolle ausdrücklich setzen (Dashboard, set_role, mitgegebene Rolle). Es gibt je Projekt und App
+   * nur einen PM und je App nur einen Director (#53); die Vergabe nimmt der bisherigen aktiven
+   * Session derselben App die Rolle ab. Jede Änderung wird mit Akteur protokolliert (role_changes).
    */
   setRole(id: string, role: SessionRole | null, actor = "system"): Session {
     const row = this.sessionRow(id);
     if (!row) throw new Error(`Unbekannte Session: ${id}`);
     if (row.role === role) return this.toSession(row);
     if (row.ended_at && (role === "pm" || role === "director")) throw new Error(`Session ist beendet: ${row.name}`);
-    if (actor !== CLAUDE_PRIORITY && actor !== "system" && actor !== "name") this.checkClaudePriority(row, role);
-    const log = this.db.prepare("INSERT INTO role_changes(role, project_id, from_session, to_session, actor) VALUES (?, ?, ?, ?, ?)");
-    const scope = (r: SessionRole) => (r === "director" ? null : row.project_id);
+    const ins = this.db.prepare("INSERT INTO role_changes(role, project_id, app, from_session, to_session, actor) VALUES (?, ?, ?, ?, ?, ?)");
+    const log = (r: SessionRole, from: string | null, to: string | null) =>
+      ins.run(r, r === "director" ? null : row.project_id, row.app, from, to, actor);
     if (role === "director" || role === "pm") {
-      const prev = this.liveInScope(role, row.project_id).find((r) => r.role === role && r.id !== id);
+      const prev = this.liveInScope(role, row.project_id, row.app).find((r) => r.role === role && r.id !== id);
       if (prev) this.db.prepare("UPDATE sessions SET role = NULL WHERE id = ?").run(prev.id);
-      log.run(role, scope(role), prev?.id ?? null, id, actor);
-    } else if (role) log.run(role, scope(role), null, id, actor);
+      log(role, prev?.id ?? null, id);
+    } else if (role) log(role, null, id);
     // Die bisherige Rolle dieser Session wird abgegeben.
-    if (row.role) log.run(row.role, scope(row.role), id, null, actor);
+    if (row.role) log(row.role, id, null);
     this.db.prepare("UPDATE sessions SET role = ? WHERE id = ?").run(role, id);
     this.emit("sessions");
     return this.toSession(this.sessionRow(id)!);
@@ -491,9 +497,9 @@ export class Inbox extends EventEmitter<InboxEvents> {
   /** Protokoll der Rollenwechsel, neueste zuerst. */
   roleChanges(limit = 100): RoleChange[] {
     const rows = this.db.prepare("SELECT * FROM role_changes ORDER BY id DESC LIMIT ?").all(limit) as unknown as {
-      id: number; role: SessionRole; project_id: string | null; from_session: string | null; to_session: string | null; actor: string; created_at: string;
+      id: number; role: SessionRole; project_id: string | null; app: AppKind | null; from_session: string | null; to_session: string | null; actor: string; created_at: string;
     }[];
-    return rows.map((r) => ({ id: r.id, role: r.role, projectId: r.project_id, fromSession: r.from_session, toSession: r.to_session, actor: r.actor, at: r.created_at }));
+    return rows.map((r) => ({ id: r.id, role: r.role, projectId: r.project_id, app: r.app, fromSession: r.from_session, toSession: r.to_session, actor: r.actor, at: r.created_at }));
   }
 
   /** Wirksamer Anzeigename: der native Titel der App, sonst der gespeicherte Name (#24). */
@@ -501,11 +507,11 @@ export class Inbox extends EventEmitter<InboxEvents> {
     return this.board.sessionDisplay(r).name;
   }
 
-  /** Lebende Sessions, unter denen es die Rolle nur einmal gibt: alle (Director) oder das Projekt (PM). */
-  private liveInScope(role: ExclusiveRole, projectId: string | null): SessionRow[] {
+  /** Lebende Sessions einer App, unter denen es die Rolle nur einmal gibt: alle (Director) oder das Projekt (PM). */
+  private liveInScope(role: ExclusiveRole, projectId: string | null, app: AppKind): SessionRow[] {
     return (role === "director"
-      ? this.db.prepare("SELECT * FROM sessions WHERE ended_at IS NULL").all()
-      : this.db.prepare("SELECT * FROM sessions WHERE ended_at IS NULL AND project_id IS ?").all(projectId)) as unknown as SessionRow[];
+      ? this.db.prepare("SELECT * FROM sessions WHERE ended_at IS NULL AND app = ?").all(app)
+      : this.db.prepare("SELECT * FROM sessions WHERE ended_at IS NULL AND app = ? AND project_id IS ?").all(app, projectId)) as unknown as SessionRow[];
   }
 
   /**
@@ -513,9 +519,10 @@ export class Inbox extends EventEmitter<InboxEvents> {
    * Name seit der letzten Auswertung geändert hat (oder force), damit eine im Dashboard
    * abgegebene Rolle nicht beim nächsten Abgleich zurückkommt.
    *
-   * PM und Director werden hier nie still umgehängt (das tut nur preferClaude, #48): Hält ein anderer lebender Chat die Rolle, oder
-   * beansprucht ein weiterer sie ebenfalls per Namen, bleibt alles, wie es ist. Den Konflikt
-   * zeigen Dashboard und list_sessions (roleConflictOf); gelöst wird er mit setRole.
+   * PM und Director gelten je App (#53) und werden hier nie still umgehängt: Hält ein anderer
+   * lebender Chat derselben App die Rolle, oder beansprucht ein weiterer derselben App sie
+   * ebenfalls per Namen, bleibt alles, wie es ist. Den Konflikt zeigen Dashboard und
+   * list_sessions (roleConflictOf); gelöst wird er mit setRole.
    */
   private claimFromName(id: string, force = false): void {
     const row = this.sessionRow(id);
@@ -532,7 +539,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
       if (!row.role) this.setRole(id, "worker", "name");
       return;
     }
-    const others = this.liveInScope(claimed, row.project_id).filter((r) => r.id !== id);
+    const others = this.liveInScope(claimed, row.project_id, row.app).filter((r) => r.id !== id);
     if (others.some((r) => r.role === claimed)) return;
     if (others.some((r) => roleFromName(this.effectiveName(r)) === claimed)) return;
     this.setRole(id, claimed, "name");
@@ -542,119 +549,30 @@ export class Inbox extends EventEmitter<InboxEvents> {
   syncNameRoles(): void {
     const ids = this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NULL ORDER BY started_at").all() as unknown as { id: string }[];
     for (const { id } of ids) this.claimFromName(id);
-    this.preferClaude();
   }
 
-  /** Laufender, nicht archivierter Claude-Chat: nur solche zählen für den Claude-Vorrang (#48). */
-  private runningClaude(r: SessionRow): boolean {
-    if (r.app !== "claude" || r.ended_at) return false;
-    const c = this.connectionState(r);
-    return c !== "stale" && c !== "archived";
-  }
-
-  /**
-   * Claude-Anwärter auf role unter rows: Claude-Chats, die die Rolle per Namen beanspruchen,
-   * und der Inhaber holderId, falls er ein Claude-Chat ist. Ein Chat, der schon die andere
-   * exklusive Rolle hält, zählt nicht: Er tauscht seine Rolle nie automatisch (#51). roleOf
-   * liefert die Rolle eines Chats, bei einem geplanten Wechsel die Rolle danach.
-   */
-  private claudeClaimants(
-    role: ExclusiveRole,
-    rows: SessionRow[],
-    holderId: string | null,
-    roleOf: (r: SessionRow) => SessionRole | null = (r) => r.role,
-  ): SessionRow[] {
-    const holdsOther = (r: SessionRow): boolean => {
-      const own = roleOf(r);
-      return (own === "pm" || own === "director") && own !== role;
-    };
-    return rows.filter(
-      (r) =>
-        this.runningClaude(r) &&
-        (r.id === holderId || (roleFromName(this.effectiveName(r)) === role && !holdsOther(r))),
-    );
-  }
-
-  /**
-   * Claude-Vorrang (#48): Erheben mehrere lebende Chats Anspruch auf PM oder Director (Inhaber
-   * oder Namensanspruch) und ist genau einer davon ein laufender Claude-Chat, bekommt er die
-   * Rolle, auch wenn sie gerade ein anderer Chat hält. Bei zwei oder mehr Claude-Anwärtern
-   * bleibt alles, wie es ist; den Konflikt zeigt roleConflictOf. Ein Chat, der schon PM oder
-   * Director ist, tauscht seine Rolle nicht automatisch.
-   */
-  private preferClaude(): void {
-    const projects = this.db
-      .prepare("SELECT DISTINCT project_id FROM sessions WHERE ended_at IS NULL")
-      .all() as unknown as { project_id: string | null }[];
-    const scopes: [ExclusiveRole, string | null][] = [["director", null], ...projects.map((p): [ExclusiveRole, string | null] => ["pm", p.project_id])];
-    for (const [role, projectId] of scopes) {
-      // Jeder Bereich frisch lesen: ein früherer Wechsel kann Rollen verschoben haben.
-      const rows = this.liveInScope(role, projectId);
-      const holder = rows.find((r) => r.role === role) ?? null;
-      const claimants = rows.filter((r) => r.role === role || roleFromName(this.effectiveName(r)) === role);
-      if (claimants.length < 2) continue;
-      const claude = this.claudeClaimants(role, rows, holder?.id ?? null);
-      if (claude.length !== 1) continue;
-      const winner = claude[0]!;
-      // Inhaber ist er schon; die andere exklusive Rolle schließt claudeClaimants aus.
-      if (winner.role === role) continue;
-      this.setRole(winner.id, role, CLAUDE_PRIORITY);
-    }
-  }
-
-  /**
-   * Wirft, wenn der ausdrückliche Wechsel von row auf role preferClaude widerspräche: Er gibt
-   * die Rolle einem anderen Chat als dem einzigen Claude-Anwärter, oder dieser gibt sie ab,
-   * obwohl ein weiterer Chat sie beansprucht.
-   */
-  private checkClaudePriority(row: SessionRow, role: SessionRole | null): void {
-    const exclusive = (r: SessionRole | null): r is ExclusiveRole => r === "pm" || r === "director";
-    // [Rolle, Inhaber nach dem Wechsel, Wechsel unzulässig, wenn der Claude-Anwärter ... ist]
-    const affected: [ExclusiveRole, string | null, (winner: string) => boolean][] = [];
-    if (exclusive(role)) affected.push([role, row.id, (w) => w !== row.id]);
-    if (exclusive(row.role) && row.role !== role) affected.push([row.role, null, (w) => w === row.id]);
-    for (const [r, holderId, blocked] of affected) {
-      const rows = this.liveInScope(r, row.project_id);
-      // Maßgeblich sind die Rollen nach dem Wechsel: row hat dann role.
-      const claude = this.claudeClaimants(r, rows, holderId, (o) => (o.id === row.id ? role : o.role));
-      if (claude.length !== 1 || !blocked(claude[0]!.id)) continue;
-      const others = rows.filter((o) => o.id !== claude[0]!.id && (o.id === holderId || roleFromName(this.effectiveName(o)) === r));
-      if (others.length === 0) continue;
-      const label = this.board.sessionDisplay(claude[0]!).label;
-      throw new Error(
-        `Claude-Vorrang: ${label} beansprucht die Rolle ${ROLE_LABELS[r]} per Namen und bekommt sie automatisch (#48). ` +
-          `Für einen anderen Inhaber zuerst diesen Claude-Chat umbenennen.`,
-      );
-    }
-  }
-
-  /** Beansprucht diese Session per Namen eine Rolle, die sie nicht hat? Siehe RoleConflict. */
+  /** Beansprucht diese Session per Namen eine Rolle, die in ihrer App ein anderer hat? Siehe RoleConflict. */
   private roleConflictOf(r: SessionRow): RoleConflict | null {
     const claimed = roleFromName(this.effectiveName(r));
     if ((claimed !== "pm" && claimed !== "director") || r.role === claimed) return null;
-    const others = this.liveInScope(claimed, r.project_id).filter((o) => o.id !== r.id);
+    const others = this.liveInScope(claimed, r.project_id, r.app).filter((o) => o.id !== r.id);
     const holder = others.find((o) => o.role === claimed);
-    // Hält der einzige laufende Claude-Anwärter die Rolle, hat der Claude-Vorrang entschieden (#48).
-    if (holder) {
-      const claude = this.claudeClaimants(claimed, [r, ...others], holder.id);
-      if (claude.length === 1 && claude[0]!.id === holder.id) return null;
-      return { role: claimed, holderId: holder.id, holderLabel: this.board.sessionDisplay(holder).label };
-    }
+    if (holder) return { role: claimed, holderId: holder.id, holderLabel: this.board.sessionDisplay(holder).label };
     if (others.some((o) => roleFromName(this.effectiveName(o)) === claimed)) return { role: claimed, holderId: null, holderLabel: null };
     return null;
   }
 
   /**
-   * Darf actor der Session target die Rolle role geben oder nehmen? Erlaubt sind der Director,
-   * der PM von ROLE_ADMIN_PROJECT und – innerhalb des eigenen Projekts, nicht für den Director –
-   * der aktuelle PM dieses Projekts (#28).
+   * Darf actor der Session target die Rolle role geben oder nehmen? Erlaubt sind ein Director,
+   * ein PM von ROLE_ADMIN_PROJECT und – innerhalb des eigenen Projekts und der eigenen App, nicht
+   * für den Director – der aktuelle PM dieses Projekts in dieser App (#28, #53).
    */
   mayAssignRole(actor: Session, target: Session, role: SessionRole | null): boolean {
     if (actor.status === "ended") return false;
     if (actor.role === "director") return true;
     if (actor.role === "pm" && actor.projectId === ROLE_ADMIN_PROJECT) return true;
     if (role === "director" || target.role === "director") return false;
-    return actor.role === "pm" && actor.projectId === target.projectId;
+    return actor.role === "pm" && actor.projectId === target.projectId && actor.app === target.app;
   }
 
   /** Session, die aus einem Lauf hervorgegangen ist. */
@@ -840,26 +758,46 @@ export class Inbox extends EventEmitter<InboxEvents> {
       case "pm": {
         const projectId = this.board.projectAddressId(t.project);
         if (!projectId) return [];
+        // Ohne App nur bei Post von vor #53: damals gab es einen PM über alle Apps.
         return notSelf(
-          this.db.prepare("SELECT * FROM sessions WHERE role = 'pm' AND project_id = ? AND ended_at IS NULL").all(projectId) as unknown as SessionRow[],
+          this.db.prepare("SELECT * FROM sessions WHERE role = 'pm' AND project_id = ? AND app = COALESCE(?, app) AND ended_at IS NULL").all(projectId, t.app ?? null) as unknown as SessionRow[],
         );
       }
       case "director":
-        return notSelf(this.db.prepare("SELECT * FROM sessions WHERE role = 'director' AND ended_at IS NULL").all() as unknown as SessionRow[]);
+        return notSelf(this.db.prepare("SELECT * FROM sessions WHERE role = 'director' AND app = COALESCE(?, app) AND ended_at IS NULL").all(t.app ?? null) as unknown as SessionRow[]);
       case "human":
         return [];
     }
   }
 
-  post(from: { sessionId: string } | { human: string }, toRaw: string, text: string): Message {
+  /**
+   * Nachricht ablegen. CrewPip vermittelt nur zwischen Apps (#53): "pm:<projekt>" und "director"
+   * ohne App meinen die App des absendenden Chats; ein Mensch nennt die App. Post an einen Chat
+   * derselben App wird abgelehnt, wenn die App einen eigenen Weg hat (SAME_APP_ROUTES).
+   * internal: Meldung von CrewPip selbst (etwa das Ende eines Laufs), nicht von einem Chat.
+   */
+  post(from: { sessionId: string } | { human: string }, toRaw: string, text: string, opts: { internal?: boolean } = {}): Message {
     const body = text.trim();
     if (!body) throw new Error("Leere Nachricht");
-    const to = parseTarget(toRaw);
+    let to = parseTarget(toRaw);
     if (to.kind === "session" && !this.sessionRow(to.id)) throw new Error(`Unbekannte Session: ${to.id}`);
     if (to.kind === "human" && !HUMAN_NAME.test(to.name)) throw new Error(`Ungültiger Name: "${to.name}"`);
+    const sender = "sessionId" in from ? this.sessionRow(from.sessionId) : undefined;
+    if ((to.kind === "pm" || to.kind === "director") && !to.app) {
+      if (!sender) {
+        const example = to.kind === "pm" ? `pm:${to.project}@codex` : "director@codex";
+        throw new Error(`Bitte die App angeben: PM und Director gibt es je App, etwa ${example} (@claude, @cursor, @codex, @antigravity).`);
+      }
+      to = { ...to, app: sender.app };
+    }
+    if (sender && !opts.internal) {
+      const app = to.kind === "session" ? this.sessionRow(to.id)!.app : to.kind === "pm" || to.kind === "director" || to.kind === "app" ? to.app : null;
+      const refusal = app === sender.app ? sameAppRefusal(app, formatTarget(to)) : null;
+      if (refusal) throw new Error(refusal);
+    }
     let res;
     if ("sessionId" in from) {
-      const s = this.sessionRow(from.sessionId);
+      const s = sender;
       if (!s) throw new Error(`Unbekannte Session: ${from.sessionId}`);
       res = this.db
         .prepare("INSERT INTO messages(from_kind, from_id, from_app, from_project, from_worktree, from_name, to_target, text) VALUES ('session', ?, ?, ?, ?, ?, ?, ?)")

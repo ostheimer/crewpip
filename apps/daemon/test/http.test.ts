@@ -311,11 +311,17 @@ test("API: Rolle setzen und an sie adressieren", async () => {
 
   const res = await get(`${base}/api/messages`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ from: "Mensch", to: "director", text: "Bitte priorisieren" }),
+    body: JSON.stringify({ from: "Mensch", to: "director@claude", text: "Bitte priorisieren" }),
   });
   assert.equal(res.status, 201);
   const m = (await res.json()) as { toLabel: string; pending: string[] };
-  assert.equal(m.toLabel, "den Director");
+  assert.equal(m.toLabel, "den Claude-Director");
+  // Ein Mensch wählt die App ausdrücklich (#53).
+  const ohneApp = await get(`${base}/api/messages`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ from: "Mensch", to: "director", text: "ohne App" }),
+  });
+  assert.equal(ohneApp.status, 400);
   assert.ok(m.pending.some((p) => p.includes("Director")), "die Nachricht wartet beim Director");
 });
 
@@ -400,10 +406,11 @@ test("Aufgabe #13: zwei Sessions im selben Verzeichnis werden am Prozess erkannt
     return text(await call(who, "post_message", { to, text: t }));
   };
 
-  assert.match(await say(DIR, "session:s-worker", "#13-eins"), /von Claude · zweisam \/ Director an/);
-  assert.match(await say(WRK, "director", "#13-zwei"), /von Claude · zweisam \/ Worker zweisam an/);
-  assert.match(await say(DIR, "session:s-worker", "#13-drei"), /von Claude · zweisam \/ Director an/);
-  assert.match(await say(WRK, "director", "#13-vier"), /von Claude · zweisam \/ Worker zweisam an/);
+  // Post zwischen zwei Claude-Chats lehnt CrewPip ab (#53); der Absender zeigt sich auch an Menschen.
+  assert.match(await say(DIR, "human:Pruefer", "#13-eins"), /von Claude · zweisam \/ Director an/);
+  assert.match(await say(WRK, "human:Pruefer", "#13-zwei"), /von Claude · zweisam \/ Worker zweisam an/);
+  assert.match(await say(DIR, "human:Pruefer", "#13-drei"), /von Claude · zweisam \/ Director an/);
+  assert.match(await say(WRK, "human:Pruefer", "#13-vier"), /von Claude · zweisam \/ Worker zweisam an/);
 
   const msgs = (await (await get(`${base}/api/messages`)).json()) as { text: string; from: { id?: string }; replyTo: string }[];
   const by = (t: string) => msgs.find((m) => m.text === t)!;
@@ -413,12 +420,13 @@ test("Aufgabe #13: zwei Sessions im selben Verzeichnis werden am Prozess erkannt
   }
 
   // Jede Seite liest nur ihre eigene Post, auch wenn die andere zuletzt aktiv war.
-  // ("#13-eins" hat der Worker schon über seinen Hook vor "#13-drei" bekommen.)
+  daemon.inbox.post({ human: "Pruefer" }, "session:s-worker", "#13-an-worker");
+  daemon.inbox.post({ human: "Pruefer" }, "session:s-director", "#13-an-director");
   await hook("claude", "prompt", { app: "claude", sessionId: "s-director", cwd });
   const workerPost = text(await call(WRK, "read_inbox", {}));
-  assert.match(workerPost, /#13-drei/);
-  assert.match(workerPost, /antworten an: session:s-director/);
-  assert.doesNotMatch(workerPost, /#13-(zwei|vier)/);
+  assert.match(workerPost, /#13-an-worker/);
+  assert.match(workerPost, /antworten an: human:Pruefer/);
+  assert.doesNotMatch(workerPost, /#13-an-director/);
 
   // Aufgaben tragen ebenfalls den richtigen Namen.
   await hook("claude", "prompt", { app: "claude", sessionId: "s-worker", cwd });
@@ -450,7 +458,7 @@ test("Aufgabe #13: Claude-Sessions aus der Registry werden an ihrer pid erkannt"
   const claude = await mcpClient("claude");
   proc.caller = { pid: 910001, comm: "claude" };
   try {
-    assert.match(text(await claude.callTool({ name: "post_message", arguments: { cwd, to: "session:r-b", text: "von A" } })), /von Claude · registriert \/ A an/);
+    assert.match(text(await claude.callTool({ name: "post_message", arguments: { cwd, to: "human:Pruefer", text: "von A" } })), /von Claude · registriert \/ A an/);
   } finally {
     proc.caller = null;
   }

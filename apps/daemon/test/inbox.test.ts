@@ -156,24 +156,24 @@ test("Rollen: aus dem Namen abgeleitet, je Projekt nur ein PM, insgesamt ein Dir
 
 test("Ziele pm:<projekt> und director folgen der Rolle, nicht der Sitzung", () => {
   const inbox = fresh();
-  inbox.upsertSession({ id: "abs", app: "claude", cwd: "/p/demo-project", name: "Worker demo-project" });
+  inbox.upsertSession({ id: "abs", app: "codex", cwd: "/p/demo-project", name: "Worker demo-project" });
   const m = inbox.post({ sessionId: "abs" }, "pm:outbig", "Bitte um Freigabe");
-  assert.equal(m.toLabel, "PM von outbig");
+  assert.equal(m.toLabel, "Codex-PM von outbig");
   assert.deepEqual(m.pending, [], "ohne PM wartet die Nachricht");
 
   // Der PM erscheint erst danach und bekommt sie trotzdem
-  const pm = inbox.upsertSession({ id: "pm", app: "claude", cwd: "/p/outbig", name: "PM outbig" });
+  const pm = inbox.upsertSession({ id: "pm", app: "codex", cwd: "/p/outbig", name: "PM outbig" });
   assert.deepEqual(inbox.pendingFor(pm.id).map((x) => x.id), [m.id]);
 
   const dm = inbox.post({ sessionId: "abs" }, "director", "Stand gemeldet");
-  assert.equal(dm.toLabel, "den Director");
-  const dir = inbox.upsertSession({ id: "dir", app: "claude", cwd: "/p/crewpip", name: "Director" });
+  assert.equal(dm.toLabel, "den Codex-Director");
+  const dir = inbox.upsertSession({ id: "dir", app: "codex", cwd: "/p/crewpip", name: "Director" });
   assert.deepEqual(inbox.pendingFor(dir.id).map((x) => x.id), [dm.id]);
   assert.deepEqual(inbox.pendingFor(pm.id).map((x) => x.id), [m.id], "der PM bekommt nicht, was an den Director ging");
 
   // Nach einem Neustart unter anderer Sitzung greift die Rolle weiter
   inbox.endSession("dir");
-  const dir2 = inbox.upsertSession({ id: "dir2", app: "claude", cwd: "/p/crewpip", name: "Director" });
+  const dir2 = inbox.upsertSession({ id: "dir2", app: "codex", cwd: "/p/crewpip", name: "Director" });
   const dm2 = inbox.post({ sessionId: "abs" }, "director", "zweite Meldung");
   // Die erste Meldung wurde nie abgeholt, deshalb bekommt sie der neue Director mit.
   assert.deepEqual(inbox.pendingFor(dir2.id).map((x) => x.id), [dm.id, dm2.id]);

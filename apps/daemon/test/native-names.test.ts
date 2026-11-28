@@ -100,14 +100,14 @@ test("PM-Ziele gleichnamiger Projektordner treffen nur die gewählte Identität,
   const second = inbox.upsertSession({ app: "claude", id: "b", cwd: "/second/repo", role: "pm" });
   assert.notEqual(first.projectId, second.projectId);
   for (const [target, other] of [[first, second], [second, first]]) {
-    const msg = inbox.post({ human: "Test" }, `pm:${target.projectId}`, "Nur ein PM");
+    const msg = inbox.post({ human: "Test" }, `pm:${target.projectId}@${target.app}`, "Nur ein PM");
     assert.deepEqual(msg.pending, [target.label]);
     assert.deepEqual(inbox.pendingFor(other.id), []);
     assert.deepEqual(inbox.recentFor(other.id, 1).filter(m => m.id === msg.id), []);
     assert.deepEqual(inbox.take(target.id, "mcp-read").map(m => m.id), [msg.id]);
   }
   const unique = inbox.upsertSession({ app: "codex", id: "c", cwd: "/third/Mein Repo", role: "pm" });
-  const old = inbox.post({ human: "Test" }, "pm:Mein Repo", "Kompatibel");
+  const old = inbox.post({ human: "Test" }, "pm:Mein Repo@codex", "Kompatibel");
   assert.deepEqual(old.pending, [unique.label]);
   assert.deepEqual(inbox.take(unique.id, "mcp-read").map(m => m.id), [old.id]);
 });
@@ -119,7 +119,7 @@ test("Chatansicht liest wartende Rollenpost und ältere Direktnachrichten ohne Z
   const inbox = new Inbox(db, board);
   const chat = inbox.upsertSession({ app: "codex", id: "cx", cwd: "/scratch/Rechner", role: "pm" });
   const direct = inbox.post({ human: "Test" }, "session:cx", "Direkt");
-  const role = inbox.post({ human: "Test" }, `pm:${chat.projectId}`, "Für den PM");
+  const role = inbox.post({ human: "Test" }, `pm:${chat.projectId}@codex`, "Für den PM");
   for (let i = 0; i < 205; i++) inbox.post({ human: "Test" }, "human:Max", "Andere Post");
   assert.ok(inbox.recent(200).every(m => m.id > role.id));
   assert.deepEqual(inbox.recentFor("cx", 200).map(m => m.id), [direct.id, role.id]);
