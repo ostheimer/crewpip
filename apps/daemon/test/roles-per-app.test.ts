@@ -154,7 +154,9 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
     VALUES (?, ?, ?, ?, ?, ?, 'user', ?, ?, 'idle')`);
   // Heute: der Claude-Chat hält PM und Director, der Codex-PM ging durch den Claude-Vorrang leer aus.
   ins.run("pm-claude", "claude", "firmenwebseiten-at", "fw", "/p/firmenwebseiten-at", "PM firmenwebseiten-at", "pm", "PM firmenwebseiten-at");
-  ins.run("pm-codex", "codex", "firmenwebseiten-at", "fw", "/p/firmenwebseiten-at", "PM firmenwebseiten-at", null, "PM firmenwebseiten-at");
+  // Wie in Production: Codex speichert „Session hh:mm“, der native Titel steht nur in role_claim.
+  ins.run("pm-codex", "codex", "firmenwebseiten-at", "fw", "/p/firmenwebseiten-at", "Session 10:02", null, "PM firmenwebseiten-at");
+  old.exec("UPDATE sessions SET name_source = 'auto' WHERE id = 'pm-codex'");
   ins.run("dir-claude", "claude", "zentrale", null, "/p/zentrale", "Director", "director", "Director");
   ins.run("codex-chat", "codex", "kunde", "kunde", "/p/kunde", "Codex-Arbeitschat", null, "Codex-Arbeitschat");
   ins.run("claude-chat", "claude", "kunde", "kunde", "/p/kunde", "Claude-Arbeitschat", null, "Claude-Arbeitschat");
@@ -168,7 +170,7 @@ test("#53 Datenübernahme: Rollen bleiben, wartende Rollen-Post geht an die App 
   old.close();
 
   const db = openDb(p);
-  const board = new Board(db, { titles: new Map(), projects: new Map() });
+  const board = new Board(db, { titles: new Map([["codex:pm-codex", "PM firmenwebseiten-at"]]), projects: new Map() });
   const inbox = new Inbox(db, board);
   inbox.syncNameRoles();
 

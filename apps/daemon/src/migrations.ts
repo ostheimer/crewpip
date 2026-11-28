@@ -244,11 +244,13 @@ export const MIGRATIONS: Migration[] = [
         WHERE (m.to_target = 'director' OR (m.to_target LIKE 'pm:%' AND m.to_target NOT LIKE '%@%'))
           AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id)`).all() as unknown as
         { id: number; from_kind: string; from_app: AppKind | null; to_target: string }[];
-      type Row = { app: AppKind; role: string | null; name: string };
+      // role_claim ist der zuletzt ausgewertete wirksame Name, bei Codex der native Titel; name
+      // ist dort oft nur „Session hh:mm“.
+      type Row = { app: AppKind; role: string | null; name: string; role_claim: string | null };
       const live = (target: string): Row[] => {
-        if (target === "director") return db.prepare("SELECT app, role, name FROM sessions WHERE ended_at IS NULL").all() as unknown as Row[];
+        if (target === "director") return db.prepare("SELECT app, role, name, role_claim FROM sessions WHERE ended_at IS NULL").all() as unknown as Row[];
         const project = target.slice(3);
-        return db.prepare(`SELECT app, role, name FROM sessions WHERE ended_at IS NULL
+        return db.prepare(`SELECT app, role, name, role_claim FROM sessions WHERE ended_at IS NULL
           AND project_id IN (SELECT id FROM projects WHERE id = ? OR name = ?)`).all(project, project) as unknown as Row[];
       };
       const update = db.prepare("UPDATE messages SET to_target = ? WHERE id = ?");
@@ -257,7 +259,7 @@ export const MIGRATIONS: Migration[] = [
         const rows = live(m.to_target);
         const holder = rows.find((r) => r.role === role)?.app ?? null;
         const own = m.from_kind === "session" && m.from_app
-          && rows.some((r) => r.app === m.from_app && (r.role === role || roleFromName(r.name) === role));
+          && rows.some((r) => r.app === m.from_app && (r.role === role || roleFromName(r.name) === role || roleFromName(r.role_claim ?? "") === role));
         const app = own ? m.from_app! : holder ?? (m.from_kind === "session" && m.from_app ? m.from_app : "claude");
         update.run(`${m.to_target}@${app}`, m.id);
       }
