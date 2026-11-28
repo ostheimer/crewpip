@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, BookOpen, CheckCheck, Cog, CircleHelp, Folder, LayoutDashboard, ListTodo, MessageSquare, Search, Send, Radio, ChevronRight, Plus } from "lucide-react";
-import { APP_LABELS, ROLE_LABELS, SESSION_ROLES, type AppKind, type Message, type MessageFlow, type Project, type Run, type RunItem, type Session, type Task, type WsEvent } from "@crewpip/shared";
+import { APP_LABELS, ROLE_LABELS, SESSION_ROLES, parseTarget, type AppKind, type Message, type MessageFlow, type Project, type Run, type RunItem, type Session, type Task, type WsEvent } from "@crewpip/shared";
 import { LanguageProvider, recipientLabel, useBoardLanguage } from "./language.tsx";
 import { displayError } from "./errors.ts";
 import { api, ConnectionError, wsUrl } from "./api.ts";
@@ -9,6 +9,7 @@ import { Content } from "./Content.tsx";
 import { Connections } from "./Connections.tsx";
 import { Guide } from "./Guide.tsx";
 import { AppMark } from "./AppMark.tsx";
+import { APP_ORDER } from "./matrix.ts";
 import { navigationEntries, projectTitle } from "./project-navigation.ts";
 import { useTheme } from "./theme.ts";
 
@@ -62,7 +63,7 @@ function Board() {
   const [connected, setConnected] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [from, setFrom] = useState(() => { try { return localStorage.getItem(NAME_KEY) ?? ""; } catch { return ""; } });
-  const [to, setTo] = useState("director");
+  const [to, setTo] = useState("director@claude");
   const [text, setText] = useState("");
   const [compose, setCompose] = useState(false);
   const [sending, setSending] = useState(false);
@@ -210,8 +211,23 @@ function Board() {
     if (entries.some(e => e.key === key && e.chatId)) setView("messages");
   }
 
-  const roleWaiting = to === "director" ? !directors.length : to.startsWith("pm:") && !sessions.some(s => s.role === "pm" && s.projectId === projectAddresses.get(to.slice(3)) && s.status !== "ended");
-  function write(target = chatId ? `session:${chatId}` : selected ? `pm:${selected.id}` : "director") { setTo(target); setCompose(true); setNotice(false); }
+  // PM und Director gibt es je App (#53); ein Mensch wählt die App ausdrücklich.
+  const roleApps = APP_ORDER.filter(a => a !== "other");
+  const roleWaiting = (() => {
+    try {
+      const t = parseTarget(to);
+      if (t.kind === "director") return !directors.some(s => s.app === t.app);
+      if (t.kind === "pm") return !sessions.some(s => s.role === "pm" && s.app === t.app && s.projectId === projectAddresses.get(t.project) && s.status !== "ended");
+    } catch { /* Ungültiges Ziel meldet der Dienst beim Senden. */ }
+    return false;
+  })();
+  // Vorauswahl: die erste App mit Inhaber in fester Reihenfolge (Claude, Codex, …), sonst Claude.
+  const firstApp = (holders: Session[]) => roleApps.find(a => holders.some(s => s.app === a)) ?? "claude";
+  const pmApp = (projectId: string) => firstApp(sessions.filter(s => s.role === "pm" && s.projectId === projectId && s.status !== "ended"));
+  const directorTarget = `director@${firstApp(directors)}`;
+  function write(target = chatId ? `session:${chatId}` : selected ? `pm:${selected.id}@${pmApp(selected.id)}` : directorTarget) {
+    setTo(target === "director" ? directorTarget : target); setCompose(true); setNotice(false);
+  }
   function reply(m: Message) { write(m.replyTo); }
   async function send() {
     if (sendLock.current || !text.trim()) return;
@@ -284,7 +300,7 @@ function Board() {
         {selected && <details className="session-settings"><summary>{ui.manageChats(selectedTitle ?? selected.name, projectSessions.length)}</summary><p>{ui.roleGuide}</p>{projectSessions.map(s => <div className="session-setting" key={s.id}><div><strong>{s.name}</strong><small><AppMark app={s.app} /> · {ui.connectionState[s.connection]} {ui.lastSeen} {date(s.lastSeenAt, locale)}</small></div><select aria-label={ui.roleFor(s.name)} value={s.role ?? ""} onChange={e => void editSession(s, { role: e.target.value || null })}><option value="">{ui.noRole}</option>{SESSION_ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}</select>{s.roleConflict && <small className="session-conflict">{ui.roleConflictText(s.name, APP_LABELS[s.app], ROLE_LABELS[s.roleConflict.role], s.roleConflict.holderLabel)}</small>}<button className="secondary" onClick={() => { const name = prompt(ui.chatName, s.name); if (name?.trim()) void editSession(s, { name: name.trim() }); }}>{ui.rename}</button><button className="text-button" onClick={() => void forget(s)}>{ui.unregister}</button></div>)}</details>}
         </>}
       </div>
-      {compose && <section className="composer" aria-label={ui.compose}><form onSubmit={e => { e.preventDefault(); void send(); }}><div className="composer-heading"><h2>{ui.compose}</h2><button className="text-button" type="button" onClick={() => setCompose(false)}>{ui.closeDraft}</button></div><div className="composer-fields"><label>{ui.from}<input placeholder={ui.human} value={from} onChange={e => setFrom(e.target.value)} /></label><label>{ui.to}<select value={to} onChange={e => setTo(e.target.value)}><option value="director">{ui.directorOption}</option>{!(["director", "all"].includes(to) || projects.some(p => to === `pm:${p.id}`) || sessions.some(s => to === `session:${s.id}`)) && <option value={to}>{entries.find(e => e.key === to)?.name ?? to}</option>}<optgroup label={ui.projectManagers}>{projects.map(p => <option key={p.id} value={`pm:${p.id}`}>PM {projectTitle(p, ui.noNativeProject)}</option>)}</optgroup><optgroup label={ui.singleChat}>{sessions.map(s => <option key={s.id} value={`session:${s.id}`}>{s.label}</option>)}</optgroup><option value="all">{ui.broadcast}</option></select></label></div><textarea ref={input} aria-label={ui.message} rows={3} value={text} onChange={e => setText(e.target.value)} placeholder={ui.composerPlaceholder} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} /><div className="composer-footer"><small>{roleWaiting ? ui.roleUnavailable : to === "all" ? ui.broadcastHint : ui.sendHint}</small><button className="primary" disabled={sending || !text.trim()} type="submit"><Send size={16} />{sending ? ui.saving : ui.sendMessage}</button></div></form></section>}
+      {compose && <section className="composer" aria-label={ui.compose}><form onSubmit={e => { e.preventDefault(); void send(); }}><div className="composer-heading"><h2>{ui.compose}</h2><button className="text-button" type="button" onClick={() => setCompose(false)}>{ui.closeDraft}</button></div><div className="composer-fields"><label>{ui.from}<input placeholder={ui.human} value={from} onChange={e => setFrom(e.target.value)} /></label><label>{ui.to}<select value={to} onChange={e => setTo(e.target.value)}>{roleApps.map(a => <option key={a} value={`director@${a}`}>{ui.directorOption} ({APP_LABELS[a]})</option>)}{!(to === "all" || roleApps.some(a => to === `director@${a}` || projects.some(p => to === `pm:${p.id}@${a}`)) || sessions.some(s => to === `session:${s.id}`)) && <option value={to}>{entries.find(e => e.key === to)?.name ?? to}</option>}{roleApps.map(a => <optgroup key={a} label={`${ui.projectManagers} · ${APP_LABELS[a]}`}>{projects.map(p => <option key={p.id} value={`pm:${p.id}@${a}`}>PM {projectTitle(p, ui.noNativeProject)} ({APP_LABELS[a]})</option>)}</optgroup>)}<optgroup label={ui.singleChat}>{sessions.map(s => <option key={s.id} value={`session:${s.id}`}>{s.label}</option>)}</optgroup><option value="all">{ui.broadcast}</option></select></label></div><textarea ref={input} aria-label={ui.message} rows={3} value={text} onChange={e => setText(e.target.value)} placeholder={ui.composerPlaceholder} onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }} /><div className="composer-footer"><small>{roleWaiting ? ui.roleUnavailable : to === "all" ? ui.broadcastHint : ui.sendHint}</small><button className="primary" disabled={sending || !text.trim()} type="submit"><Send size={16} />{sending ? ui.saving : ui.sendMessage}</button></div></form></section>}
     </main>
   </div>;
 }

@@ -43,8 +43,8 @@ export function recipientLabel(message: Message, language: Language) {
   const target = message.to;
   switch (target.kind) {
     case "all": return "everyone";
-    case "director": return "the Director";
-    case "pm": return `PM for ${target.project}`;
+    case "director": return target.app ? `the ${APP_LABELS[target.app]} Director` : "the Director";
+    case "pm": return target.app ? `${APP_LABELS[target.app]} PM for ${target.project}` : `PM for ${target.project}`;
     case "project": return `Project ${target.name}`;
     case "app": return `all ${APP_LABELS[target.app]} chats`;
     case "human":

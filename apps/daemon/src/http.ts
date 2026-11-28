@@ -452,6 +452,8 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
           `${run.taskId ? ` Aufgabe #${run.taskId}.` : ""}` +
           `${run.summary ? `\n\n${run.summary}` : ""}` +
           `\n\nAblauf im Detail: list_runs oder die Oberfläche.`,
+        // Meldung von CrewPip über den Lauf, auch wenn der Lauf in derselben App läuft (#53).
+        { internal: true },
       );
     } catch (e) {
       log(`[run] Rückmeldung zu #${run.id} fehlgeschlagen: ${(e as Error).message}`);

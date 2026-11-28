@@ -34,20 +34,20 @@ before(async () => {
   inbox.upsertSession({ id: "cx", app: "codex", cwd: "/nirgends/demo-alpha", name: "Codex Umbau" });
   inbox.setProcChain("cx", [{ pid: ALIVE, comm: "codex" }]);
   inbox.registrySync().upsert({ sessionId: "nohook", cwd: "/nirgends/demo-alpha", name: "Alter Arbeitschat", nameSource: "user", pid: ALIVE, startedAt: "2026-11-18T10:00:00.000Z" });
-  inbox.upsertSession({ id: "dir", app: "claude", cwd: "/nirgends/zentrale", name: "Director", pid: ALIVE, role: "director" });
-  inbox.setProcChain("dir", [{ pid: ALIVE, comm: "claude" }]);
-  // Codex schreibt an die Rolle PM, der PM holt ab; der PM meldet an den Director.
-  inbox.post({ sessionId: "cx" }, "pm:demo-alpha", "geheimer Befundtext");
-  inbox.post({ sessionId: "cx" }, "pm:demo-alpha", "zweiter Befund");
+  inbox.upsertSession({ id: "dir", app: "codex", cwd: "/nirgends/zentrale", name: "Director", pid: ALIVE, role: "director" });
+  inbox.setProcChain("dir", [{ pid: ALIVE, comm: "codex" }]);
+  // Codex schreibt an den Claude-PM, der PM holt ab; der PM meldet an den Codex-Director (#53).
+  inbox.post({ sessionId: "cx" }, "pm:demo-alpha@claude", "geheimer Befundtext");
+  inbox.post({ sessionId: "cx" }, "pm:demo-alpha@claude", "zweiter Befund");
   inbox.take("pm", "hook-prompt");
   // Antwort zurück (Hin- und Rückweg) und ein inzwischen beendeter Chat mit Weg zum PM.
   inbox.post({ sessionId: "pm" }, "session:cx", "Antwort");
   inbox.take("cx", "hook-stop");
   inbox.upsertSession({ id: "gone", app: "codex", cwd: "/nirgends/demo-alpha", name: "Fertiger Thread" });
-  inbox.post({ sessionId: "gone" }, "pm:demo-alpha", "erledigt");
+  inbox.post({ sessionId: "gone" }, "pm:demo-alpha@claude", "erledigt");
   inbox.take("pm", "hook-prompt");
   inbox.endSession("gone");
-  inbox.post({ sessionId: "pm" }, "director", "Stand");
+  inbox.post({ sessionId: "pm" }, "director@codex", "Stand");
   inbox.take("dir", "mcp-read");
   daemon = createDaemon(inbox, board, runner, {
     webDist: fileURLToPath(new URL("../../../web/dist/", import.meta.url)), token, log: () => {},

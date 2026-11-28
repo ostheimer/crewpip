@@ -62,8 +62,20 @@ export function roleFromName(name: string): SessionRole | null {
  */
 export const ROLE_ADMIN_PROJECT = "crewpip";
 
-/** Rollen, die es je Projekt (PM) oder insgesamt (Director) nur einmal gibt. */
+/** Rollen, die es je Projekt und App (PM) oder je App (Director) nur einmal gibt (#53). */
 export type ExclusiveRole = "pm" | "director";
+
+/**
+ * Eigener Weg einer App für Post zwischen ihren Chats (#53). CrewPip vermittelt nur zwischen
+ * Apps; Post zwischen zwei Chats einer hier genannten App lehnt es mit diesem Hinweis ab.
+ * Apps ohne Eintrag haben laut offizieller Dokumentation keinen solchen Weg; für sie stellt
+ * CrewPip vorerst auch innerhalb der App zu (Begründung und Quellen in docs/kommunikation.md).
+ */
+export const SAME_APP_ROUTES: Partial<Record<AppKind, string>> = {
+  claude:
+    "Claude Code hat dafür einen eigenen Weg: Sessions auf diesem Rechner finden einander mit ListAgents " +
+    "und schreiben sich mit SendMessage (https://code.claude.com/docs/en/cross-session-messaging).",
+};
 
 /**
  * Ein Chat beansprucht eine Rolle per Namen, hat sie aber nicht: Ein anderer Chat hält sie
@@ -85,6 +97,8 @@ export interface RoleChange {
   fromSession: string | null;
   /** Neuer Inhaber, null wenn die Rolle abgegeben wurde */
   toSession: string | null;
+  /** App, in der die Rolle gilt; null bei Einträgen von vor #53, deren Chat unbekannt ist */
+  app: AppKind | null;
   /** "session:<id>", "dashboard", "name" (aus dem Chatnamen abgeleitet) oder "system" */
   actor: string;
   at: string;
@@ -231,17 +245,19 @@ export type Party =
 
 /**
  * Empfänger einer Nachricht. Gespeichert als "session:<id>", "project:<name>", "app:<app>",
- * "pm:<projekt>", "director", "all" oder "human:<name>".
+ * "pm:<projekt>@<app>", "director@<app>", "all" oder "human:<name>".
  *
- * "pm:" und "director" werden erst bei der Zustellung aufgelöst: Eine Nachricht an den PM
+ * PM und Director gibt es je App (#53). "pm:<projekt>" und "director" ohne App meinen die App
+ * des Absenders; CrewPip legt sie mit dieser App ab. Ohne App gespeichert sind nur Nachrichten
+ * von vor #53. Rollenadressen werden erst bei der Zustellung aufgelöst: Eine Nachricht an den PM
  * eines Projekts wartet, bis es dort einen gibt, und überlebt damit dessen Neustart.
  */
 export type Target =
   | { kind: "session"; id: string }
   | { kind: "project"; name: string }
   | { kind: "app"; app: AppKind }
-  | { kind: "pm"; project: string }
-  | { kind: "director" }
+  | { kind: "pm"; project: string; app?: AppKind }
+  | { kind: "director"; app?: AppKind }
   | { kind: "all" }
   | { kind: "human"; name: string };
 
@@ -346,10 +362,32 @@ export type WsEvent =
 
 // ---- Hilfsfunktionen für Ziele ---------------------------------------------
 
+/**
+ * "<rest>@<app>" zerlegen; ohne "@" bleibt app leer. Ein unbekannter Zusatz wirft, außer bei
+ * lenient: Dann gehört er zum Projektnamen (Projekte heißen wie ihr Ordner und dürfen "@"
+ * enthalten; Post von vor #53 trägt keine App).
+ */
+function splitApp(rest: string, raw: string, lenient = false): { rest: string; app?: AppKind } {
+  const i = rest.lastIndexOf("@");
+  if (i < 0) return { rest };
+  const app = rest.slice(i + 1).trim().toLowerCase();
+  if (!(app in APP_LABELS) || app === "other") {
+    if (lenient) return { rest };
+    throw new Error(`Unbekannte App in "${raw}" (erlaubt: @claude, @cursor, @codex, @antigravity)`);
+  }
+  const head = rest.slice(0, i).trim();
+  if (!head) throw new Error(`Leeres Ziel: "${raw}"`);
+  return { rest: head, app: app as AppKind };
+}
+
 export function parseTarget(raw: string): Target {
   const s = raw.trim();
   if (s === "all" || s === "alle") return { kind: "all" };
-  if (/^director$/i.test(s)) return { kind: "director" };
+  const director = /^director(?:\s*@\s*(.*))?$/i.exec(s);
+  if (director) {
+    if (director[1] === undefined) return { kind: "director" };
+    return { kind: "director", app: splitApp(`director@${director[1]}`, raw).app! };
+  }
   const i = s.indexOf(":");
   if (i < 0) return { kind: "human", name: s };
   const kind = s.slice(0, i);
@@ -363,13 +401,15 @@ export function parseTarget(raw: string): Target {
     case "app":
       if (!(rest in APP_LABELS)) throw new Error(`Unbekannte App: "${rest}"`);
       return { kind: "app", app: rest as AppKind };
-    case "pm":
-      return { kind: "pm", project: rest };
+    case "pm": {
+      const { rest: project, app } = splitApp(rest, raw, true);
+      return app ? { kind: "pm", project, app } : { kind: "pm", project };
+    }
     case "human":
       return { kind: "human", name: rest };
     default:
       throw new Error(
-        `Unbekanntes Ziel: "${raw}" (erlaubt: session:<id>, project:<name>, app:<claude|cursor|codex|antigravity>, pm:<projekt>, director, human:<name>, all)`,
+        `Unbekanntes Ziel: "${raw}" (erlaubt: session:<id>, project:<name>, app:<claude|cursor|codex|antigravity>, pm:<projekt>[@<app>], director[@<app>], human:<name>, all)`,
       );
   }
 }
@@ -385,9 +425,9 @@ export function formatTarget(t: Target): string {
     case "app":
       return `app:${t.app}`;
     case "pm":
-      return `pm:${t.project}`;
+      return t.app ? `pm:${t.project}@${t.app}` : `pm:${t.project}`;
     case "director":
-      return "director";
+      return t.app ? `director@${t.app}` : "director";
     case "human":
       return `human:${t.name}`;
   }

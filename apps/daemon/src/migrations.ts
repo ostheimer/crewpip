@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { roleFromName, type AppKind } from "@crewpip/shared";
 
 export interface Migration {
   /** Aufsteigend sortierbar; einmal vergeben, nie wieder ändern. */
@@ -224,6 +225,54 @@ export const MIGRATIONS: Migration[] = [
         actor TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
       )`);
+    },
+  },
+  {
+    id: "0012-rollen-je-app",
+    title: "PM und Director je App: Protokoll mit App, wartende Rollen-Post mit App, Namen neu auswerten (#53)",
+    up: (db) => {
+      db.exec("ALTER TABLE role_changes ADD COLUMN app TEXT");
+      db.exec(`UPDATE role_changes SET app = (SELECT s.app FROM sessions s WHERE s.id = COALESCE(role_changes.to_session, role_changes.from_session))`);
+
+      // Wartende Rollen-Post (an keinen Inhaber zugestellt) bekommt die App, in der sie ankommen
+      // soll. Bisher gab es je Projekt einen PM und einen Director über alle Apps; jetzt je App.
+      // Chat als Absender: seine App, wie bei neuer Post, sofern es dort einen Inhaber oder
+      // Namensanwärter gibt. Sonst, und beim Menschen: die App des heutigen Inhabers, damit die
+      // Post den erreicht, der sie bisher bekommen hätte. Ohne beides: die App des Absenders,
+      // beim Menschen Claude. Bereits zugestellte Post bleibt unverändert.
+      const waiting = db.prepare(`SELECT id, from_kind, from_app, to_target FROM messages m
+        WHERE (m.to_target = 'director' OR (m.to_target LIKE 'pm:%' AND m.to_target NOT LIKE '%@%'))
+          AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id)`).all() as unknown as
+        { id: number; from_kind: string; from_app: AppKind | null; to_target: string }[];
+      // role_claim ist der zuletzt ausgewertete wirksame Name, bei Codex der native Titel; name
+      // ist dort oft nur „Session hh:mm“.
+      type Row = { app: AppKind; role: string | null; name: string; role_claim: string | null };
+      const live = (target: string): Row[] => {
+        if (target === "director") return db.prepare("SELECT app, role, name, role_claim FROM sessions WHERE ended_at IS NULL").all() as unknown as Row[];
+        const project = target.slice(3);
+        return db.prepare(`SELECT app, role, name, role_claim FROM sessions WHERE ended_at IS NULL
+          AND project_id IN (SELECT id FROM projects WHERE id = ? OR name = ?)`).all(project, project) as unknown as Row[];
+      };
+      const update = db.prepare("UPDATE messages SET to_target = ? WHERE id = ?");
+      for (const m of waiting) {
+        // "other" ist keine adressierbare App (parseTarget lehnt @other ab): wie ohne App behandeln.
+        if (m.from_app === "other") m.from_app = null;
+        const role = m.to_target === "director" ? "director" : "pm";
+        const rows = live(m.to_target);
+        const holder = rows.find((r) => r.role === role)?.app ?? null;
+        const own = m.from_kind === "session" && m.from_app
+          && rows.some((r) => r.app === m.from_app && (r.role === role || roleFromName(r.name) === role || roleFromName(r.role_claim ?? "") === role));
+        const app = own ? m.from_app! : holder ?? (m.from_kind === "session" && m.from_app ? m.from_app : "claude");
+        update.run(`${m.to_target}@${app}`, m.id);
+      }
+
+      // Namen lebender Chats ohne PM- oder Director-Rolle beim nächsten Abgleich neu auswerten:
+      // Freie App-Rollen fallen so an Chats mit passendem Namen in ihrer App. Heutige Inhaber
+      // behalten ihre Rolle; sie gilt künftig in ihrer App. Hat ein Mensch oder Chat einem Chat
+      // PM oder Director ausdrücklich abgenommen (Dashboard, set_role), bleibt das bestehen.
+      db.exec(`UPDATE sessions SET role_claim = NULL WHERE ended_at IS NULL AND (role IS NULL OR role NOT IN ('pm', 'director'))
+        AND NOT EXISTS (SELECT 1 FROM role_changes c WHERE c.from_session = sessions.id AND c.role IN ('pm', 'director')
+          AND (c.actor = 'dashboard' OR c.actor LIKE 'session:%'))`);
     },
   },
 ];

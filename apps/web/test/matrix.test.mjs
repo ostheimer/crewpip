@@ -36,7 +36,7 @@ test("Matrix-Ableitung: Zeilen je Repo, Spalten nur für vorkommende Apps, Namen
     const ex = m.rows.find(r => r.name === "example.org");
     // Verbundene Chats vor veralteten; Namen exakt aus dem Feld `name`.
     assert.deepEqual(ex.cells.codex.map(s => [s.name, s.connection]), [["#13 Rechnungen prüfen", "connected"], ["#14 Seed-Daten", "stale"]]);
-    assert.equal(ex.pm.name, "PM example.org");
+    assert.deepEqual(ex.pms.map(s => s.name), ["PM example.org"]);
     assert.equal(ex.alert, false);
     // PM ohne Hook hebt die Zeile hervor, ein Worker ohne Hook nicht.
     assert.equal(m.rows.find(r => r.name === "shop-api").alert, true);

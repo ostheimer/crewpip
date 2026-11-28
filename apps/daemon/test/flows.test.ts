@@ -20,15 +20,15 @@ function setup() {
   const inbox = new Inbox(db, new Board(db));
   inbox.upsertSession({ id: "w1", app: "codex", cwd: "/p/shop", name: "worker" });
   inbox.upsertSession({ id: "pm1", app: "claude", cwd: "/p/shop", name: "PM shop", role: "pm" });
-  inbox.upsertSession({ id: "dir", app: "claude", cwd: "/p/zentrale", name: "Director", role: "director" });
+  inbox.upsertSession({ id: "dir", app: "codex", cwd: "/p/zentrale", name: "Director", role: "director" });
   return { db, inbox };
 }
 
 test("Nachrichtenwege: Rollenadressen zählen für den abholenden Chat, gezählt und mit letztem Zeitpunkt", () => {
   const { inbox } = setup();
-  inbox.post({ sessionId: "w1" }, "pm:shop", "Befund 1");
-  inbox.post({ sessionId: "w1" }, "pm:shop", "Befund 2");
-  inbox.post({ sessionId: "pm1" }, "director", "Stand");
+  inbox.post({ sessionId: "w1" }, "pm:shop@claude", "Befund 1");
+  inbox.post({ sessionId: "w1" }, "pm:shop@claude", "Befund 2");
+  inbox.post({ sessionId: "pm1" }, "director@codex", "Stand");
   inbox.post({ human: "Andreas" }, "session:w1", "Bitte prüfen");
   inbox.take("pm1", "hook-prompt");
   inbox.take("dir", "mcp-read");
@@ -53,7 +53,7 @@ test("Nachrichtenwege: Rollenadressen zählen für den abholenden Chat, gezählt
 
 test("Nachrichtenwege: nur Zustellungen im Zeitfenster, nicht abgeholte Post zählt nicht", () => {
   const { db, inbox } = setup();
-  const alt = inbox.post({ sessionId: "w1" }, "pm:shop", "alt");
+  const alt = inbox.post({ sessionId: "w1" }, "pm:shop@claude", "alt");
   inbox.take("pm1", "hook-prompt");
   db.prepare("UPDATE deliveries SET at = ? WHERE message_id = ?").run(new Date(Date.now() - 2 * 86400000).toISOString(), alt.id);
   inbox.post({ sessionId: "w1" }, "director", "liegt noch");
