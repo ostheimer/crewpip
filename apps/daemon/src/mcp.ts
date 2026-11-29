@@ -85,8 +85,9 @@ function renderSessions(all: Session[], self: Session | null): string {
     "PM und Director gibt es je App: pm:<projekt>@<app> und director@<app>. Ohne @<app> meinen",
     "pm:<projekt> und director die eigene App. Rollenziele folgen der Rolle, nicht der Sitzung: Sie",
     "erreichen auch den, der die Rolle erst später übernimmt, und überstehen einen Neustart.",
-    "CrewPip vermittelt nur zwischen Apps. Post an einen Claude-Chat aus Claude lehnt es ab; dafür hat",
-    "Claude Code ListAgents und SendMessage (docs/kommunikation.md).",
+    "CrewPip vermittelt nur zwischen Apps. Post an einen laufenden Claude-Chat aus Claude lehnt es ab; dafür hat",
+    "Claude Code ListAgents und SendMessage. Ruht der Empfänger (verbindung=beendet oder veraltet) oder ist die",
+    "Rolle unbesetzt, stellt CrewPip zu, und die Post wartet bis zu seiner nächsten Eingabe (docs/kommunikation.md).",
     "verbindung=ohne-hook, neustart-noetig oder veraltet: Post erreicht diesen Chat nicht von selbst (docs/verbindung.md).",
     "Konflikt: zwei Chats derselben App beanspruchen dieselbe Rolle. CrewPip hängt nicht selbst um; umhängen mit set_role (Inhaber, Director oder PM crewpip) oder im Dashboard.",
   );
@@ -167,8 +168,9 @@ export function createMcpServer(
         '"session:<id>" (eine bestimmte Session, ids über list_sessions), "project:<name>" (alle Sessions eines Projekts), ' +
         '"app:claude|cursor|codex|antigravity", "pm:<projekt>@<app>" (wer dort gerade PM in dieser App ist), ' +
         '"director@<app>", "all", oder "human:<name>". PM und Director gibt es je App; ohne @<app> ist die eigene App gemeint. ' +
-        "CrewPip vermittelt nur zwischen Apps: Post an einen Chat derselben App wird abgelehnt, wenn die App einen eigenen Weg hat " +
-        "(Claude Code: ListAgents und SendMessage). " +
+        "CrewPip vermittelt nur zwischen Apps: Post an einen laufenden Chat derselben App wird abgelehnt, wenn die App einen eigenen Weg hat " +
+        "(Claude Code: ListAgents und SendMessage). Ruht der Empfänger oder ist die Rolle unbesetzt, stellt CrewPip zu, und die Post " +
+        "wartet bis zu seiner nächsten Eingabe. " +
         'Zum Antworten den Wert aus "antworten an" verwenden.',
       inputSchema: { cwd: cwdParam, session_key: keyParam, to: z.string().min(1), text: z.string().min(1).describe("Nachrichtentext, Markdown erlaubt") },
     },
@@ -180,7 +182,12 @@ export function createMcpServer(
         : m.to.kind === "human"
           ? "liegt in der Web-UI"
           : "keine aktive Session als Empfänger, bleibt liegen";
-      return { content: [{ type: "text", text: `Gesendet als #${m.id} von ${self.label} an ${m.toLabel} (${status}).` }] };
+      // Claude an Claude geht nur über CrewPip, wenn der Empfänger ruht (#56).
+      const note = m.waitsForNextInput
+        ? ` Der Empfänger läuft gerade nicht, deshalb stellt CrewPip zu; die Post wartet bis zu seiner nächsten Eingabe. ` +
+          "Sobald er wieder läuft, gilt der eigene Weg der App."
+        : "";
+      return { content: [{ type: "text", text: `Gesendet als #${m.id} von ${self.label} an ${m.toLabel} (${status}).${note}` }] };
     }),
   );
 

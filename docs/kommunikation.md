@@ -85,17 +85,17 @@ Chat seinen eigenen Subagenten:
 
 | App | eigener Weg | Beleg | CrewPip |
 |---|---|---|---|
-| Claude Code | ja: `ListAgents` und `SendMessage` zwischen Sessions auf demselben Rechner, ohne Freischaltung; eine ruhende Session startet beim Empfang einen Turn | [Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) | lehnt ab |
+| Claude Code | ja: `ListAgents` und `SendMessage` zwischen laufenden Sessions auf demselben Rechner, ohne Freischaltung; eine laufende Session, die gerade auf Eingabe wartet, startet beim Empfang einen Turn | [Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) | lehnt ab, wenn der Empfänger läuft (#56) |
 | Codex | nein: dokumentiert sind nur Subagenten des eigenen Threads; fremde Threads erreicht nur ein externer Client über den App Server | [Subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [App Server](https://developers.openai.com/codex/app-server) | stellt zu |
 | Antigravity | nicht belegt: Subagenten und „peer agents whose ID is known“; ob das unabhängige Gespräche im Agent Manager einschließt, lässt die Doku offen | [Subagents](https://antigravity.google/docs/subagents) | stellt zu |
 | Cursor | nein: nur Subagenten und selbst gestartete Cloud-Agents | [Subagents](https://cursor.com/docs/subagents) | stellt zu |
 
 Folgen im Einzelnen:
 
-- `session:<id>`, `pm:…` und `director…` an einen Claude-Chat aus einem Claude-Chat werden
-  abgelehnt; nichts wird abgelegt. Auch `app:claude` aus Claude wird abgelehnt.
-- `pm:<projekt>` ohne App bedeutet aus Claude deshalb immer einen Umweg und wird abgelehnt; für
-  einen PM in einer anderen App die App anhängen, etwa `pm:firmenwebseiten-at@codex`.
+- `session:<id>`, `pm:…` und `director…` an einen laufenden Claude-Chat aus einem Claude-Chat
+  werden abgelehnt; nichts wird abgelegt. `app:claude` aus Claude wird immer abgelehnt.
+- `pm:<projekt>` ohne App meint aus Claude den Claude-PM. Für einen PM in einer anderen App die
+  App anhängen, etwa `pm:firmenwebseiten-at@codex`.
 - Rundrufe (`all`, `project:<name>`) bleiben erlaubt und erreichen weiter alle Apps.
 - Meldungen, die CrewPip selbst verschickt (Ende eines Laufs), sind ausgenommen.
 - Post, die vor #53 abgelegt wurde, wird weiter zugestellt.
@@ -112,8 +112,24 @@ Grenzen des Claude-Wegs laut derselben Seite, die CrewPip nicht ausgleicht:
   (`crossSessionInbound`). In der Desktop-App und in VS Code kann der Freigabedialog nicht
   erscheinen; zurückgehaltene Nachrichten verfallen dann nach `dialogExpiry`.
 
-Wer innerhalb von Claude einen PM erreichen will, der gerade nicht läuft, hinterlegt die Sache
-deshalb im zuständigen Issue oder schreibt, sobald der PM wieder läuft.
+## Ruhende Claude-Empfänger (#56)
+
+Weil `SendMessage` nur laufende Sessions erreicht, stellt CrewPip Post von Claude an Claude doch
+zu, wenn der Empfänger gerade nicht läuft. Entscheidung Andreas vom 28.11.2026: „Ruhende über
+CrewPip“.
+
+- **Läuft** heißt: Der Prozess des Chats lebt. Claude Code trägt jeden laufenden Prozess in
+  `~/.claude/sessions/<pid>.json` ein; genau diese Sessions findet `ListAgents`, und nur ihnen
+  stellt `SendMessage` zu. CrewPip liest dieselbe Registry. Ein laufender Chat, der auf Eingabe
+  wartet, läuft in diesem Sinn; `SendMessage` weckt ihn.
+- **Ruht** heißt: Kein lebender Prozess ist bekannt, etwa weil der Chat geschlossen oder von der
+  Desktop-App angehalten wurde. In `list_sessions` steht er dann als `verbindung=beendet` oder
+  `veraltet`, oder er fehlt, weil er beendet ist.
+- Entschieden wird zum Sendezeitpunkt. Läuft der Empfänger, lehnt CrewPip ab und verweist auf
+  `SendMessage`. Ruht er, legt CrewPip die Post ab, und sie wartet bis zu seiner nächsten Eingabe;
+  `post_message` sagt das dem Absender.
+- Bei `pm:…@claude` und `director@claude` zählt der Inhaber der Rolle. Ist die Rolle unbesetzt,
+  wartet die Post wie jede Rollen-Post, bis jemand die Rolle übernimmt.
 
 Sobald Codex oder Antigravity einen dokumentierten Weg zwischen unabhängigen Chats anbieten,
 kommt ein Eintrag in `SAME_APP_ROUTES` dazu.

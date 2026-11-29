@@ -31,6 +31,9 @@ import type { RegistryEntry } from "./registry/claude.js";
 import type { Proc } from "./peer.js";
 import type { Board } from "./board.js";
 
+/** Abgelegte Nachricht; waitsForNextInput: Claude an Claude, der Empfänger ruht (#56). */
+export type PostedMessage = Message & { waitsForNextInput?: true };
+
 export interface InboxEvents {
   message: [Message];
   sessions: [];
@@ -775,10 +778,11 @@ export class Inbox extends EventEmitter<InboxEvents> {
   /**
    * Nachricht ablegen. CrewPip vermittelt nur zwischen Apps (#53): "pm:<projekt>" und "director"
    * ohne App meinen die App des absendenden Chats; ein Mensch nennt die App. Post an einen Chat
-   * derselben App wird abgelehnt, wenn die App einen eigenen Weg hat (SAME_APP_ROUTES).
+   * derselben App wird abgelehnt, wenn die App einen eigenen Weg hat (SAME_APP_ROUTES) und der
+   * Empfänger gerade läuft; ruht er, wartet die Post (#56).
    * internal: Meldung von CrewPip selbst (etwa das Ende eines Laufs), nicht von einem Chat.
    */
-  post(from: { sessionId: string } | { human: string }, toRaw: string, text: string, opts: { internal?: boolean } = {}): Message {
+  post(from: { sessionId: string } | { human: string }, toRaw: string, text: string, opts: { internal?: boolean } = {}): PostedMessage {
     const body = text.trim();
     if (!body) throw new Error("Leere Nachricht");
     let to = parseTarget(toRaw);
@@ -798,10 +802,18 @@ export class Inbox extends EventEmitter<InboxEvents> {
       }
       to = { ...to, app: sender.app };
     }
+    let waitsForNextInput = false;
     if (sender && !opts.internal) {
       const app = to.kind === "session" ? this.sessionRow(to.id)!.app : to.kind === "pm" || to.kind === "director" || to.kind === "app" ? to.app : null;
       const refusal = app === sender.app ? sameAppRefusal(app, formatTarget(to)) : null;
-      if (refusal) throw new Error(refusal);
+      if (refusal) {
+        // Der eigene Weg der App erreicht nur laufende Chats (#56). Ruht der Empfänger oder ist
+        // die Rolle unbesetzt, stellt CrewPip zu, und die Post wartet bis zur nächsten Eingabe.
+        // Post an alle Chats der App (app:<app>) bleibt abgelehnt.
+        const recipients = to.kind === "app" ? null : this.recipientsOf(to, sender.id);
+        if (!recipients || recipients.some((r) => this.running(r))) throw new Error(refusal);
+        waitsForNextInput = true;
+      }
     }
     let res;
     if ("sessionId" in from) {
@@ -821,7 +833,28 @@ export class Inbox extends EventEmitter<InboxEvents> {
     const msg = this.toMessage(row);
     this.emit("message", msg);
     this.emit("sessions");
-    return msg;
+    return waitsForNextInput ? { ...msg, waitsForNextInput: true } : msg;
+  }
+
+  /**
+   * Chats, die Post an ein Session- oder Rollenziel erreichen soll. Ein beendeter Chat zählt bei
+   * session: mit, denn Post an ihn wartet auf seine Rückkehr; Rollen zählen nur lebende Inhaber.
+   */
+  private recipientsOf(to: Target, senderId: string): SessionRow[] {
+    if (to.kind === "session") return [this.sessionRow(to.id)!];
+    return this.targetSessions({ from_kind: "session", from_id: senderId, to_target: formatTarget(to), created_at: new Date().toISOString() } as MessageRow);
+  }
+
+  /**
+   * Läuft der Chat, sodass ihn der eigene Weg seiner App erreicht (#56)? Für Claude heißt das:
+   * Sein Prozess lebt. Claude Code trägt jeden laufenden Prozess in ~/.claude/sessions ein; nur
+   * diese Chats findet ListAgents, und nur ihnen stellt SendMessage zu. Ist kein Prozess bekannt,
+   * gilt der Chat als ruhend, damit Post im Zweifel wartet statt verloren zu gehen.
+   */
+  private running(r: SessionRow): boolean {
+    if (r.ended_at || r.id.startsWith(PLACEHOLDER_PREFIX)) return false;
+    const pid = r.pid ?? chainOf(r)[0]?.pid ?? null;
+    return pid !== null && pidAlive(pid);
   }
 
   /**
