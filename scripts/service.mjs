@@ -75,22 +75,46 @@ function launchctl(...args) {
   return spawnSync("launchctl", args, { encoding: "utf8" });
 }
 
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+function registered() {
+  return launchctl("print", `${domain}/${LABEL}`).status === 0;
+}
+
 async function bootout() {
   const r = launchctl("bootout", `${domain}/${LABEL}`);
   // Exit 3 / "No such process": war nicht geladen, das ist in Ordnung.
   if (r.status !== 0 && !/No such process|Could not find/i.test(r.stderr + r.stdout)) {
     console.error(r.stderr.trim() || r.stdout.trim());
   }
+  // bootout kehrt sofort zurück, während launchd den alten Prozess noch beendet (Zustand
+  // „SIGTERMed“). Ein bootstrap in diesem Fenster scheitert mit „Bootstrap failed: 5“ (#32).
+  // Deshalb warten, bis launchd den Dienst ausgetragen hat. Nach 20 Sekunden beendet launchd
+  // den Prozess hart, die Frist liegt knapp darüber.
+  for (let i = 0; i < 100 && registered(); i++) await sleep(250);
   // Warten, bis der alte Prozess den Port freigegeben hat, sonst scheitert der Neustart am belegten Port.
-  for (let i = 0; i < 20 && (await health()); i++) await new Promise((res) => setTimeout(res, 250));
+  for (let i = 0; i < 20 && (await health()); i++) await sleep(250);
 }
 
-function bootstrap() {
-  const r = launchctl("bootstrap", domain, plistPath);
-  if (r.status !== 0) {
-    console.error(r.stderr.trim() || r.stdout.trim());
-    process.exit(1);
+async function bootstrap(attempts = 5) {
+  let r;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    r = launchctl("bootstrap", domain, plistPath);
+    if (r.status === 0) return;
+    // Fehler 5 heißt meist, dass launchd den alten Dienst noch austrägt. Kurz warten und erneut
+    // versuchen. Andere Fehler liegen an der Konfiguration und werden sofort gemeldet.
+    if (r.status !== 5 || attempt === attempts) break;
+    console.error(`${r.stderr.trim() || r.stdout.trim()} (Versuch ${attempt}/${attempts}, neuer Versuch)`);
+    for (let i = 0; i < 20 && registered(); i++) await sleep(250);
+    await sleep(1000);
   }
+  console.error(r.stderr.trim() || r.stdout.trim());
+  console.error(
+    registered()
+      ? `Der Dienst ${LABEL} ist noch mit dem alten Stand bei launchd eingetragen und wurde nicht neu geladen. Zustand prüfen mit: node scripts/service.mjs status`
+      : `Der Dienst ${LABEL} ist nicht geladen, CrewPip ist damit aus. Erneut starten mit: node scripts/service.mjs restart`,
+  );
+  process.exit(1);
 }
 
 function token() {
@@ -189,7 +213,7 @@ async function main() {
         refreshRuntime(installed);
       }
       await bootout();
-      bootstrap();
+      await bootstrap();
       const h = await waitHealthy();
       if (!h) {
         console.error(`Dienst geladen, aber http://127.0.0.1:${port}/api/health antwortet nicht. Log: ${logPath}`);
