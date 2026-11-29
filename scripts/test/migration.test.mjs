@@ -501,7 +501,7 @@ for (const field of ["env_http_headers", "bearer_token_env_var"]) {
     const api = http.createServer((req, res) => {
       const valid = req.headers.authorization === "Bearer " + value || req.headers["x-test"] === value;
       // Jede Anfrage nutzt eine frische Verbindung. Zwischen den Abfragen blockiert spawnSync die
-      // Ereignisschleife; eine dabei wiederverwendete Keep-alive-Verbindung konnte der Server
+      // Ereignisschleife (Server-Keep-alive-Timeout 5 s); eine dabei wiederverwendete Keep-alive-Verbindung konnte der Server
       // gleichzeitig schließen (ECONNRESET, #60).
       res.writeHead(valid ? 200 : 401, { connection: "close" }).end();
     });
