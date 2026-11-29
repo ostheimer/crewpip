@@ -86,7 +86,7 @@ function renderSessions(all: Session[], self: Session | null): string {
     "pm:<projekt> und director die eigene App. Rollenziele folgen der Rolle, nicht der Sitzung: Sie",
     "erreichen auch den, der die Rolle erst später übernimmt, und überstehen einen Neustart.",
     "CrewPip vermittelt nur zwischen Apps. Post an einen laufenden Claude-Chat aus Claude lehnt es ab; dafür hat",
-    "Claude Code ListAgents und SendMessage. Ruht der Empfänger (verbindung=beendet oder veraltet) oder ist die",
+    "Claude Code ListAgents und SendMessage. Ruht der Empfänger (kein lebender Prozess bekannt) oder ist die",
     "Rolle unbesetzt, stellt CrewPip zu, und die Post wartet bis zu seiner nächsten Eingabe (docs/kommunikation.md).",
     "verbindung=ohne-hook, neustart-noetig oder veraltet: Post erreicht diesen Chat nicht von selbst (docs/verbindung.md).",
     "Konflikt: zwei Chats derselben App beanspruchen dieselbe Rolle. CrewPip hängt nicht selbst um; umhängen mit set_role (Inhaber, Director oder PM crewpip) oder im Dashboard.",

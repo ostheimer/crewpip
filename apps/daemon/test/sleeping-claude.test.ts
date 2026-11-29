@@ -75,3 +75,15 @@ test("#56 Post zwischen Apps bleibt unberührt und trägt keinen Hinweis", () =>
   assert.equal(m.waitsForNextInput, undefined);
   assert.deepEqual(pendingIds(inbox, "pm-codex"), [m.id]);
 });
+
+test("#56 Post an sich selbst und an einen MCP-Platzhalter bleibt abgelehnt", () => {
+  const { inbox } = setup();
+  inbox.upsertSession({ id: "pm", app: "claude", cwd: "/p/firma", name: "PM firma", pid: DEAD });
+  inbox.syncNameRoles();
+  // Der PM selbst ruht laut Registry, schreibt aber gerade: an sich und an die eigene Rolle.
+  assert.throws(() => inbox.post({ sessionId: "pm" }, "session:pm", "An mich"), /SendMessage/);
+  assert.throws(() => inbox.post({ sessionId: "pm" }, "pm:firma@claude", "An meine Rolle"), /SendMessage/);
+  inbox.upsertSession({ id: "mcp-platzhalter", app: "claude", cwd: "/p/ohne-hook" });
+  assert.throws(() => inbox.post({ sessionId: "worker" }, "session:mcp-platzhalter", "An Platzhalter"), /SendMessage/);
+  assert.equal(inbox.recent().length, 0, "nichts abgelegt");
+});

@@ -122,9 +122,12 @@ CrewPip“.
   `~/.claude/sessions/<pid>.json` ein; genau diese Sessions findet `ListAgents`, und nur ihnen
   stellt `SendMessage` zu. CrewPip liest dieselbe Registry. Ein laufender Chat, der auf Eingabe
   wartet, läuft in diesem Sinn; `SendMessage` weckt ihn.
-- **Ruht** heißt: Kein lebender Prozess ist bekannt, etwa weil der Chat geschlossen oder von der
-  Desktop-App angehalten wurde. In `list_sessions` steht er dann als `verbindung=beendet` oder
-  `veraltet`, oder er fehlt, weil er beendet ist.
+- **Ruht** heißt: CrewPip kennt keinen lebenden Prozess des Chats, etwa weil er geschlossen
+  wurde. In `list_sessions` steht er dann meist als `verbindung=veraltet` oder fehlt, weil er
+  beendet ist; auch ein Chat `ohne-hook`, für den die Registry keinen Prozess nennt, gilt als
+  ruhend. Im Zweifel wartet die Post also, statt verloren zu gehen.
+- Ausnahmen: Post an sich selbst, auch an die eigene Rolle, bleibt abgelehnt. Ein MCP-Platzhalter
+  (`session:mcp-…`) gilt als laufend, weil er beim Anmelden der echten Session endet.
 - Entschieden wird zum Sendezeitpunkt. Läuft der Empfänger, lehnt CrewPip ab und verweist auf
   `SendMessage`. Ruht er, legt CrewPip die Post ab, und sie wartet bis zu seiner nächsten Eingabe;
   `post_message` sagt das dem Absender.

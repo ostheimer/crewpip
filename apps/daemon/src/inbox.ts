@@ -810,8 +810,9 @@ export class Inbox extends EventEmitter<InboxEvents> {
         // Der eigene Weg der App erreicht nur laufende Chats (#56). Ruht der Empfänger oder ist
         // die Rolle unbesetzt, stellt CrewPip zu, und die Post wartet bis zur nächsten Eingabe.
         // Post an alle Chats der App (app:<app>) bleibt abgelehnt.
-        const recipients = to.kind === "app" ? null : this.recipientsOf(to, sender.id);
-        if (!recipients || recipients.some((r) => this.running(r))) throw new Error(refusal);
+        // Post an sich selbst (auch an die eigene Rolle) erreicht niemanden und bleibt abgelehnt.
+        const recipients = to.kind === "app" ? null : this.recipientsOf(to);
+        if (!recipients || recipients.some((r) => r.id === sender.id || this.running(r))) throw new Error(refusal);
         waitsForNextInput = true;
       }
     }
@@ -840,19 +841,23 @@ export class Inbox extends EventEmitter<InboxEvents> {
    * Chats, die Post an ein Session- oder Rollenziel erreichen soll. Ein beendeter Chat zählt bei
    * session: mit, denn Post an ihn wartet auf seine Rückkehr; Rollen zählen nur lebende Inhaber.
    */
-  private recipientsOf(to: Target, senderId: string): SessionRow[] {
+  private recipientsOf(to: Target): SessionRow[] {
     if (to.kind === "session") return [this.sessionRow(to.id)!];
-    return this.targetSessions({ from_kind: "session", from_id: senderId, to_target: formatTarget(to), created_at: new Date().toISOString() } as MessageRow);
+    // Ohne Absender, damit ein Absender, der die Rolle selbst hält, mitgezählt wird.
+    return this.targetSessions({ from_kind: "human", from_id: "", to_target: formatTarget(to), created_at: new Date().toISOString() } as MessageRow);
   }
 
   /**
    * Läuft der Chat, sodass ihn der eigene Weg seiner App erreicht (#56)? Für Claude heißt das:
    * Sein Prozess lebt. Claude Code trägt jeden laufenden Prozess in ~/.claude/sessions ein; nur
    * diese Chats findet ListAgents, und nur ihnen stellt SendMessage zu. Ist kein Prozess bekannt,
-   * gilt der Chat als ruhend, damit Post im Zweifel wartet statt verloren zu gehen.
+   * gilt der Chat als ruhend, damit Post im Zweifel wartet statt verloren zu gehen. Ein
+   * MCP-Platzhalter steht für einen laufenden Chat ohne Hook und wird beendet, sobald sich die
+   * echte Session meldet; Post an ihn ginge verloren, deshalb gilt er als laufend.
    */
   private running(r: SessionRow): boolean {
-    if (r.ended_at || r.id.startsWith(PLACEHOLDER_PREFIX)) return false;
+    if (r.ended_at) return false;
+    if (r.id.startsWith(PLACEHOLDER_PREFIX)) return true;
     const pid = r.pid ?? chainOf(r)[0]?.pid ?? null;
     return pid !== null && pidAlive(pid);
   }
