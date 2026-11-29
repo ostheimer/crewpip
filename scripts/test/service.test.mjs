@@ -20,14 +20,19 @@ function copyNode(dest) {
   fs.copyFileSync(process.execPath, dest, fs.constants.COPYFILE_FICLONE);
   if (process.platform !== "darwin") return;
   const real = fs.realpathSync(process.execPath);
-  const libs = execFileSync("otool", ["-L", real], { encoding: "utf8" }).match(/@rpath\/(\S+\.dylib)/g) ?? [];
+  const linked = execFileSync("otool", ["-L", real], { encoding: "utf8" });
+  const libs = linked.match(/@rpath\/(\S+\.dylib)/g) ?? [];
   for (const ref of libs) {
     const name = ref.slice("@rpath/".length);
     const source = path.join(path.dirname(real), "..", "lib", name);
-    if (!fs.existsSync(source)) continue;
+    if (!fs.existsSync(source)) throw new Error("libnode fehlt für die Node-Kopie: " + source);
     const target = path.join(path.dirname(dest), "..", "lib", name);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    if (!fs.existsSync(target)) fs.symlinkSync(fs.realpathSync(source), target);
+    try {
+      fs.symlinkSync(fs.realpathSync(source), target);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
   }
 }
 
