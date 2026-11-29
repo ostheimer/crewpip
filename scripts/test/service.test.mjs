@@ -12,6 +12,30 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const run = promisify(execFile);
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 
+// Legt eine lauffähige Kopie des laufenden node unter dest ab. Builds mit ausgelagerter
+// Bibliothek (Homebrew: @rpath/libnode.*.dylib, Suchpfad @loader_path/../lib) finden diese in
+// einer reinen Kopie nicht; dann verweist ein Symlink im lib-Nachbarordner auf die Originale.
+function copyNode(dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(process.execPath, dest, fs.constants.COPYFILE_FICLONE);
+  if (process.platform !== "darwin") return;
+  const real = fs.realpathSync(process.execPath);
+  const linked = execFileSync("otool", ["-L", real], { encoding: "utf8" });
+  const libs = linked.match(/@rpath\/(\S+\.dylib)/g) ?? [];
+  for (const ref of libs) {
+    const name = ref.slice("@rpath/".length);
+    const source = path.join(path.dirname(real), "..", "lib", name);
+    if (!fs.existsSync(source)) throw new Error("libnode fehlt für die Node-Kopie: " + source);
+    const target = path.join(path.dirname(dest), "..", "lib", name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    try {
+      fs.symlinkSync(fs.realpathSync(source), target);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+}
+
 for (const [action, managed] of [
   ["install", true],
   ["install", false],
@@ -63,7 +87,7 @@ exit 1
       const previous = path.join(sandbox, "Cellar/node/old/bin/node");
       const next = path.join(sandbox, "Cellar/node/new/bin/node");
       fs.mkdirSync(path.dirname(next), { recursive: true });
-      fs.copyFileSync(process.execPath, next, fs.constants.COPYFILE_FICLONE);
+      copyNode(next);
       const nextBin = path.dirname(next),
         priorBin = path.dirname(previous);
       const testCli = path.join(nextBin, "claude");
@@ -80,7 +104,7 @@ exit 1
       let searchPath;
       if (managed) {
         fs.mkdirSync(priorBin, { recursive: true });
-        fs.copyFileSync(process.execPath, previous, fs.constants.COPYFILE_FICLONE);
+        copyNode(previous);
         await run(previous, [command, "install"], { env: serviceEnv, timeout: 15000 });
         const initial = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", plist]));
         assert.equal(initial.ProgramArguments[0], previous);
@@ -215,7 +239,7 @@ for (const { action, upgrade, managed, systemNode, sameCheckout, nodeFlags = [] 
       fs.writeFileSync(path.join(bin, "claude"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
     }
     const node = path.join(newBin, "node");
-    fs.copyFileSync(process.execPath, node, fs.constants.COPYFILE_FICLONE);
+    copyNode(node);
     const runner = pathToFileURL(path.join(repo, "apps/daemon/src/runner/apps.ts")).href;
     for (const root of new Set([priorCheckout, checkout])) {
       const entry = path.join(root, daemon);
