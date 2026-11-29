@@ -500,11 +500,17 @@ for (const field of ["env_http_headers", "bearer_token_env_var"]) {
     const originalPlist = fs.readFileSync(oldPlist);
     const api = http.createServer((req, res) => {
       const valid = req.headers.authorization === "Bearer " + value || req.headers["x-test"] === value;
-      res.writeHead(valid ? 200 : 401).end();
+      // Jede Anfrage nutzt eine frische Verbindung. Zwischen den Abfragen blockiert spawnSync die
+      // Ereignisschleife (Server-Keep-alive-Timeout 5 s); eine dabei wiederverwendete Keep-alive-Verbindung konnte der Server
+      // gleichzeitig schließen (ECONNRESET, #60).
+      res.writeHead(valid ? 200 : 401, { connection: "close" }).end();
     });
     api.listen(0, "127.0.0.1");
     await once(api, "listening");
-    t.after(() => api.close());
+    t.after(() => {
+      api.close();
+      api.closeAllConnections();
+    });
     const url = "http://127.0.0.1:" + api.address().port + "/mcp/private-fixture-route";
     const toml = path.join(home, ".codex/config.toml");
     fs.mkdirSync(path.dirname(toml));
