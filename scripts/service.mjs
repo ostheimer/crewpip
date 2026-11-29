@@ -110,7 +110,9 @@ async function bootstrap(attempts = 5) {
   }
   console.error(r.stderr.trim() || r.stdout.trim());
   console.error(
-    `Der Dienst ${LABEL} ist nicht geladen, CrewPip ist damit aus. Erneut starten mit: node scripts/service.mjs restart`,
+    registered()
+      ? `Der Dienst ${LABEL} ist noch mit dem alten Stand bei launchd eingetragen und wurde nicht neu geladen. Zustand prüfen mit: node scripts/service.mjs status`
+      : `Der Dienst ${LABEL} ist nicht geladen, CrewPip ist damit aus. Erneut starten mit: node scripts/service.mjs restart`,
   );
   process.exit(1);
 }
