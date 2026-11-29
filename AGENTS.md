@@ -25,8 +25,9 @@ nur, was ein Agent im Alltag wissen muss.
 - **An Adressen schreiben, nicht an Namen.** Zum Antworten den Wert aus „antworten an“ nehmen.
   Namen ändern sich, `session:<id>` nicht. `director@<app>` und `pm:<projekt>@<app>` folgen der
   Rolle. PM und Director gibt es je App; ohne `@<app>` ist die eigene App gemeint.
-- **CrewPip nur zwischen Apps.** Post an einen Chat derselben App lehnt CrewPip ab, wenn die App
-  einen eigenen Weg hat. Claude-Chats schreiben einander mit `ListAgents` und `SendMessage`;
+- **CrewPip nur zwischen Apps.** Post an einen laufenden Chat derselben App lehnt CrewPip ab, wenn
+  die App einen eigenen Weg hat. Claude-Chats schreiben einander mit `ListAgents` und `SendMessage`;
+  ruht der Claude-Empfänger, stellt CrewPip zu, und die Post wartet bis zu seiner nächsten Eingabe;
   einen Codex-PM erreicht ein Claude-Chat mit `pm:<projekt>@codex`. Codex, Cursor und Antigravity
   haben keinen dokumentierten eigenen Weg und nutzen CrewPip auch untereinander
   (`docs/kommunikation.md`).

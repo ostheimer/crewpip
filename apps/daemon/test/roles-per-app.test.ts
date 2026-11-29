@@ -24,7 +24,8 @@ const pendingIds = (inbox: Inbox, id: string) => inbox.pendingFor(id).map((m) =>
 function firma() {
   const ctx = setup();
   const { inbox } = ctx;
-  inbox.upsertSession({ id: "pm-claude", app: "claude", cwd: "/p/firmenwebseiten-at", name: "PM firmenwebseiten-at" });
+  // Läuft (#56): Nur einen laufenden Claude-Chat erreicht SendMessage, nur dann lehnt CrewPip ab.
+  inbox.upsertSession({ id: "pm-claude", app: "claude", cwd: "/p/firmenwebseiten-at", name: "PM firmenwebseiten-at", pid: process.pid });
   inbox.upsertSession({ id: "pm-codex", app: "codex", cwd: "/p/firmenwebseiten-at", name: "PM firmenwebseiten-at" });
   inbox.upsertSession({ id: "codex-chat", app: "codex", cwd: "/p/kunde", name: "Codex-Arbeitschat" });
   inbox.upsertSession({ id: "pm-cmm", app: "claude", cwd: "/p/cmm", name: "PM cmm" });
@@ -88,7 +89,7 @@ test("#53 Beispiel 5: Antigravity an pm:<projekt> landet nicht beim Claude-PM", 
 
 test("#53 Director je App: zwei Directors ohne Konflikt, director geht an den der eigenen App", () => {
   const { inbox } = setup();
-  inbox.upsertSession({ id: "dir-claude", app: "claude", cwd: "/p/zentrale", name: "Director" });
+  inbox.upsertSession({ id: "dir-claude", app: "claude", cwd: "/p/zentrale", name: "Director", pid: process.pid });
   inbox.upsertSession({ id: "dir-codex", app: "codex", cwd: "/p/zentrale", name: "Director" });
   inbox.upsertSession({ id: "codex-chat", app: "codex", cwd: "/p/kunde" });
   inbox.upsertSession({ id: "claude-chat", app: "claude", cwd: "/p/kunde" });

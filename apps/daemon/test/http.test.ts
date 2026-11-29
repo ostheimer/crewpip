@@ -564,3 +564,14 @@ test("Aufgabe #46: der Schlüssel reist bei stop mit zugestellter Post mit, nie 
   // Und er ist derselbe, den auch der Prompt-Weg nennt.
   assert.equal((await hook("codex", "prompt", { app: "codex", sessionId: "sx-a", cwd })).json.sessionKey, voll.json.sessionKey);
 });
+
+test("#56 MCP: post_message an einen ruhenden Claude-Chat aus Claude sagt, dass die Post wartet", async () => {
+  await hook("claude", "session-start", { app: "claude", sessionId: "c56-absender", cwd: "/p/issue56-a", name: "Absender" });
+  await hook("claude", "session-start", { app: "claude", sessionId: "c56-ruht", cwd: "/p/issue56-b", name: "PM issue56-b" });
+  const claude = await mcpClient("claude");
+  // Ohne Registry-Eintrag und ohne Prozesskette ist kein laufender Prozess bekannt: der Empfänger ruht.
+  const out = text(await claude.callTool({ name: "post_message", arguments: { cwd: "/p/issue56-a", to: "session:c56-ruht", text: "#56 wartet" } }));
+  assert.match(out, /^Gesendet als #\d+/);
+  assert.match(out, /läuft gerade nicht.*wartet bis zu seiner nächsten Eingabe/);
+  await claude.close();
+});
