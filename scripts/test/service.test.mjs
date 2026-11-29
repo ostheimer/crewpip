@@ -361,3 +361,105 @@ test("Node-Optionen dürfen einen fremden Einstieg oder den Optionswert eines Pr
   }
   assert.throws(() => serviceRuntime(repo, standalone, { allowNodeOptions: false }), /Startskript/);
 });
+
+// #32: launchctl bootout kehrt sofort zurück, während launchd den alten Prozess noch beendet
+// (Zustand „SIGTERMed“). Ein bootstrap in diesem Fenster scheitert mit Fehler 5. Die Attrappe
+// bildet das nach: Nach bootout bleibt der Dienst zwei Sekunden ausgetragen-in-Arbeit, und
+// bootstrap scheitert, solange er noch eingetragen ist.
+const launchdStub = `#!/bin/sh
+s="$HOME/launchd"
+now=$(date +%s)
+if [ -f "$s/terminating" ] && [ "$now" -ge "$(cat "$s/terminating")" ]; then rm -f "$s/terminating"; fi
+case "$1" in
+  print)
+    case "$2" in */crewpip) ;; *) echo 'Could not find service' >&2; exit 113 ;; esac
+    if [ -f "$s/terminating" ]; then echo 'state = SIGTERMed'; exit 0; fi
+    if [ -f "$s/loaded" ]; then echo 'state = running'; exit 0; fi
+    echo 'Could not find service' >&2; exit 113 ;;
+  bootout)
+    if [ -f "$s/loaded" ]; then rm -f "$s/loaded"; echo $((now + 2)) > "$s/terminating"; exit 0; fi
+    if [ -f "$s/terminating" ]; then exit 0; fi
+    echo 'Boot-out failed: 3: No such process' >&2; exit 3 ;;
+  bootstrap)
+    echo bootstrap >> "$s/calls"
+    if [ -f "$s/terminating" ] || [ -f "$s/loaded" ] || [ -f "$s/always-fail" ]; then
+      echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5
+    fi
+    if [ -f "$s/fail-once" ]; then rm -f "$s/fail-once"; echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; fi
+    touch "$s/loaded"; exit 0 ;;
+esac
+exit 1
+`;
+
+async function launchdSandbox(t) {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "crewpip-bootstrap-")));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const checkout = path.join(home, "checkout");
+  fs.mkdirSync(checkout);
+  fs.cpSync(path.join(repo, "scripts"), path.join(checkout, "scripts"), { recursive: true });
+  fs.symlinkSync(path.join(repo, "node_modules"), path.join(checkout, "node_modules"));
+  const entry = path.join(checkout, "apps/daemon/dist/index.js");
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.writeFileSync(entry, "");
+  const bin = path.join(home, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "launchctl"), launchdStub, { mode: 0o700 });
+  const state = path.join(home, "launchd");
+  fs.mkdirSync(state);
+  // Nach install liest restart die Umgebung aus der Plist; das Token kommt dann aus der Datei.
+  fs.mkdirSync(path.join(home, ".crewpip"), { mode: 0o700 });
+  fs.writeFileSync(path.join(home, ".crewpip/token"), "fixture-only\n");
+  // Health antwortet nur, solange launchd den Dienst als laufend führt.
+  const server = http.createServer((req, res) => {
+    const ok = fs.existsSync(path.join(state, "loaded")) && req.headers["x-crewpip-token"] === "fixture-only";
+    res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok, version: "fixture" }));
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const env = {
+    HOME: home,
+    PATH: bin + ":" + process.env.PATH,
+    CREWPIP_PORT: String(server.address().port),
+    CREWPIP_TOKEN: "fixture-only",
+  };
+  const service = (action) =>
+    run(process.execPath, [path.join(checkout, "scripts/service.mjs"), action], { env, timeout: 60000 });
+  await service("install");
+  assert.ok(fs.existsSync(path.join(state, "loaded")), "install muss den Dienst laden");
+  fs.rmSync(path.join(state, "calls"), { force: true });
+  const calls = () => fs.readFileSync(path.join(state, "calls"), "utf8").trim().split("\n").length;
+  return { state, service, calls };
+}
+
+test("restart wartet, bis launchd den alten Dienst ausgetragen hat, und lädt ihn im ersten Versuch neu", async (t) => {
+  const { state, service, calls } = await launchdSandbox(t);
+  const { stdout } = await service("restart");
+  assert.match(stdout, /Neu gestartet/);
+  assert.ok(fs.existsSync(path.join(state, "loaded")), "Der Dienst muss nach restart geladen sein");
+  assert.equal(calls(), 1, "bootstrap darf erst nach dem Austragen und dann nur einmal laufen");
+});
+
+test("restart wiederholt bootstrap nach einmaligem Fehler 5 und lässt den Dienst nicht gestoppt", async (t) => {
+  const { state, service, calls } = await launchdSandbox(t);
+  fs.writeFileSync(path.join(state, "fail-once"), "");
+  const { stdout } = await service("restart");
+  assert.match(stdout, /Neu gestartet/);
+  assert.ok(fs.existsSync(path.join(state, "loaded")), "Der Dienst muss nach restart geladen sein");
+  assert.ok(calls() >= 2, "bootstrap muss erneut versucht worden sein");
+});
+
+test("restart meldet dauerhaften Fehler 5 deutlich, statt den Dienst still gestoppt zu lassen", async (t) => {
+  const { state, service, calls } = await launchdSandbox(t);
+  fs.writeFileSync(path.join(state, "always-fail"), "");
+  const failure = await service("restart").then(
+    () => null,
+    (error) => error,
+  );
+  assert.ok(failure, "restart muss mit Fehler enden");
+  assert.notEqual(failure.code, 0);
+  assert.match(failure.stderr, /Bootstrap failed: 5/);
+  assert.match(failure.stderr, /nicht geladen/);
+  assert.ok(calls() > 1, "bootstrap muss begrenzt wiederholt worden sein");
+});
