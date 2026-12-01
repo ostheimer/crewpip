@@ -13,7 +13,7 @@ denselben Zustand als `verbindung=…`.
 | Unbestätigt (`unconfirmed`) | Archivstatus der laufenden App nicht überprüfbar | Ein gemeinsamer Prozess allein belegt keine Zustellung an dieses Gespräch. |
 | Archiviert (`archived`) | der Suchindex der Antigravity-App kennzeichnet das Gespräch als archiviert | Post bleibt für den nächsten Kontakt liegen. |
 | Veraltet (`stale`) | der Agent-Prozess läuft nicht mehr, der Eintrag ist aber offen | Liegen gebliebener Eintrag. |
-| Beendet (`ended`) | ausgetragen (SessionEnd, Claude-Registry, Platzhalter abgelöst oder von Hand) | erscheint nicht in der Übersicht. |
+| Beendet (`ended`) | ausgetragen (SessionEnd, Claude-Registry, Platzhalter abgelöst, Antigravity-Gespräch gelöscht oder Unteragent fertig, oder von Hand) | erscheint nicht in der Übersicht. |
 
 ## Signale
 
@@ -59,7 +59,26 @@ unlesbar, fehlt der App-Eintrag oder ist das Indexschema unbekannt, bleibt ein b
 bestätigtes Archiv im laufenden Dienst erhalten. Sonst erscheint ein lebender App-Prozess
 mit ungeklärtem Gesprächszustand als „Unbestätigt“. Wieder lesbare Metadaten können die
 reguläre Prozessanzeige herstellen. Ein fehlender Eintrag allein belegt kein Löschen. Archivierung ändert weder Zustellung
-noch Rollen. Die Hooks in `~/.gemini/config/hooks.json` gelten laut Doku auch für Antigravity-IDE und -CLI;
+noch Rollen.
+
+Austragen ohne `SessionEnd` (#29): Beim selben 30-Sekunden-Abgleich trägt CrewPip ein
+Antigravity-Gespräch aus, wenn einer von zwei positiven Nachweisen vorliegt:
+
+- **Gelöscht:** Der Suchindex (Schema 3) ist lesbar und kennt die Gesprächs-ID in keiner App
+  mehr, und weder `brain/<ID>` noch `conversations/<ID>.db` existieren, obwohl beide
+  Elternordner lesbar sind. Ein Gespräch, das jünger als 10 Minuten ist, bleibt unberührt,
+  weil der Index neue Gespräche verzögert aufnimmt.
+- **Unteragent fertig:** Der Index führt das Gespräch mit Elterngespräch
+  (`parent_conversation_id` bzw. `nesting_depth > 0`, etwa Forschungs- oder Selbst-Agenten)
+  und Laufstatus `CASCADE_RUN_STATUS_IDLE`. Antigravity startet solche Unteragenten aus einem
+  Hauptgespräch; sie lösen dieselben Hooks aus, sind aber keine eigenen Chats. Am 01.12.2026
+  waren 23 von 27 offenen Antigravity-Einträgen solche Unteragenten.
+
+Ausgetragen heißt wie bei den anderen Apps: `ended_at` wird gesetzt, Nachrichten und
+Zustellungen bleiben erhalten. Meldet sich das Gespräch erneut über den Hook, etwa ein
+wieder gestarteter Unteragent, ist es wieder eingetragen. Unlesbare Quellen tragen nie aus.
+Ein Zeitfenster für lange ruhende, aber vorhandene Hauptgespräche gibt es weiterhin nicht
+(siehe oben); archivierte bleiben als „Archiviert“ sichtbar. Die Hooks in `~/.gemini/config/hooks.json` gelten laut Doku auch für Antigravity-IDE und -CLI;
 geprüft ist bisher nur die App.
 
 Das Dashboard holt die Sitzungen zusätzlich alle 30 Sekunden neu, weil das Ende eines

@@ -7,7 +7,7 @@ import { Inbox } from "./inbox.js";
 import { Board } from "./board.js";
 import { Runner } from "./runner/index.js";
 import { createDaemon } from "./http.js";
-import { refreshAntigravityArchives, type ArchiveState } from "./registry/antigravity.js";
+import { findEndedAntigravity, refreshAntigravityArchives, type ArchiveState } from "./registry/antigravity.js";
 import { NativeNames } from "./registry/native-names.js";
 import type { AppKind } from "@crewpip/shared";
 import { ClaudeRegistryWatcher, registryDir } from "./registry/claude.js";
@@ -42,6 +42,12 @@ async function refreshNames() {
   try {
     const known = db.prepare("SELECT id, app FROM sessions WHERE app IN ('codex', 'claude', 'antigravity')").all() as unknown as { id: string; app: AppKind }[];
     if (await refreshAntigravityArchives(archivedAntigravity, known.filter(s => s.app === "antigravity").map(s => s.id))) inbox.emit("sessions");
+    // Antigravity kennt kein SessionEnd: gelöschte Gespräche und fertige Unteragenten austragen (#29).
+    const openAntigravity = db.prepare("SELECT id, started_at FROM sessions WHERE app = 'antigravity' AND ended_at IS NULL").all() as unknown as { id: string; started_at: string }[];
+    for (const [id, reason] of await findEndedAntigravity(openAntigravity.map(s => ({ id: s.id, startedAt: s.started_at })))) {
+      inbox.endSession(id);
+      console.log(`[antigravity] ${id} ausgetragen (${reason === "deleted" ? "gelöscht" : "Unteragent fertig"})`);
+    }
     if (await names.refresh(known)) {
       board.confirmLegacyClaudeTitles();
       board.emit("projects");
