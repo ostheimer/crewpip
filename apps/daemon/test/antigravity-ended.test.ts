@@ -19,12 +19,13 @@ const SUB_DONE = "20000000-1111-2222-3333-000000000003"; // Unteragent, fertig
 const SUB_RUNNING = "20000000-1111-2222-3333-000000000004"; // Unteragent, arbeitet
 const FRESH = "20000000-1111-2222-3333-000000000005"; // eben angelegt, noch nicht im Index
 const ARCHIVED = "20000000-1111-2222-3333-000000000006"; // archiviert, Dateien vorhanden
+const FORK = "20000000-1111-2222-3333-000000000007"; // Elternfeld, aber Tiefe 0: kein Unteragent
 
 function antigravityRoot(): string {
   const root = mkdtempSync(path.join(tmpdir(), "crewpip-ended-test-"));
   mkdirSync(path.join(root, "brain"));
   mkdirSync(path.join(root, "conversations"));
-  for (const id of [MAIN, SUB_DONE, SUB_RUNNING, ARCHIVED]) {
+  for (const id of [MAIN, SUB_DONE, SUB_RUNNING, ARCHIVED, FORK]) {
     mkdirSync(path.join(root, "brain", id));
     writeFileSync(path.join(root, "conversations", id + ".db"), "");
   }
@@ -38,7 +39,8 @@ function antigravityRoot(): string {
       ('${MAIN}', 'CASCADE_RUN_STATUS_IDLE', '', 0, 'antigravity'),
       ('${SUB_DONE}', 'CASCADE_RUN_STATUS_IDLE', '${MAIN}', 1, 'antigravity'),
       ('${SUB_RUNNING}', 'CASCADE_RUN_STATUS_RUNNING', '${MAIN}', 1, 'antigravity'),
-      ('${ARCHIVED}', 'CASCADE_RUN_STATUS_IDLE', '', 0, 'antigravity');
+      ('${ARCHIVED}', 'CASCADE_RUN_STATUS_IDLE', '', 0, 'antigravity'),
+      ('${FORK}', 'CASCADE_RUN_STATUS_IDLE', '${MAIN}', 0, 'antigravity');
   `);
   db.close();
   return root;
@@ -50,7 +52,7 @@ test("Gelöschte Gespräche und fertige Unteragenten werden ausgetragen, Histori
     const db = openDb(":memory:");
     const inbox = new Inbox(db, new Board(db));
     const cwd = mkdtempSync(path.join(tmpdir(), "crewpip-ended-cwd-"));
-    for (const id of [MAIN, DELETED, SUB_DONE, SUB_RUNNING, FRESH, ARCHIVED]) inbox.upsertSession({ id, app: "antigravity", cwd });
+    for (const id of [MAIN, DELETED, SUB_DONE, SUB_RUNNING, FRESH, ARCHIVED, FORK]) inbox.upsertSession({ id, app: "antigravity", cwd });
     const old = new Date(Date.now() - 60 * 60_000).toISOString();
     db.prepare("UPDATE sessions SET started_at = ? WHERE id <> ?").run(old, FRESH);
     inbox.post({ human: "Andreas" }, `session:${DELETED}`, "liegt noch da");
@@ -61,7 +63,7 @@ test("Gelöschte Gespräche und fertige Unteragenten werden ausgetragen, Histori
     for (const id of ended.keys()) inbox.endSession(id);
 
     const visible = inbox.sessions().map(s => s.id).sort();
-    assert.deepEqual(visible, [MAIN, SUB_RUNNING, FRESH, ARCHIVED].sort());
+    assert.deepEqual(visible, [MAIN, SUB_RUNNING, FRESH, ARCHIVED, FORK].sort());
     // Keine Zustellung mehr, auch nicht über App-Post; ein laufendes Gespräch bekommt sie.
     inbox.post({ human: "Andreas" }, "app:antigravity", "an alle Antigravity-Chats");
     assert.equal(inbox.pendingFor(DELETED).length, 0);

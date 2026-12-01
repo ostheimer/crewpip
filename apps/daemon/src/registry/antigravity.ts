@@ -55,7 +55,7 @@ function summaryRows(file: string, ids: string[]): Map<string, SummaryRow> | und
     db = new DatabaseSync(file, { readOnly: true });
     if (db.prepare("SELECT version FROM search_schema_version").get()?.version !== 3) return undefined;
     const rows = db.prepare(
-      `SELECT conversation_id, status, parent_conversation_id <> '' OR nesting_depth > 0 AS parent, app_data_dir
+      `SELECT conversation_id, status, parent_conversation_id <> '' AND nesting_depth > 0 AS parent, app_data_dir
        FROM conversation_summaries WHERE conversation_id IN (SELECT value FROM json_each(?))`
     ).all(JSON.stringify(ids));
     return new Map(rows.map(r => [String(r.conversation_id), { status: String(r.status), parent: Number(r.parent) === 1, app: String(r.app_data_dir) }]));
@@ -74,9 +74,11 @@ if (!isMainThread && workerData?.task === "antigravity-summaries") {
 function inWorker<T>(task: string, file: string, ids: string[]): Promise<T | undefined> {
   return new Promise<T | undefined>((resolve) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: { task, file, ids } });
-    worker.once("message", resolve);
-    worker.once("error", () => resolve(undefined));
-    worker.once("exit", () => resolve(undefined));
+    // Hängt SQLite, darf der 30-Sekunden-Abgleich nicht dauerhaft stehen bleiben.
+    const timer = setTimeout(() => { resolve(undefined); void worker.terminate(); }, 20_000);
+    worker.once("message", (v: T | undefined) => { clearTimeout(timer); resolve(v); });
+    worker.once("error", () => { clearTimeout(timer); resolve(undefined); });
+    worker.once("exit", () => { clearTimeout(timer); resolve(undefined); });
   }).catch(() => undefined);
 }
 const readHeaders = (file: string, ids: string[]) => inWorker<Map<string, number | null>>("antigravity-archives", file, ids);
@@ -121,7 +123,7 @@ const missing = (file: string) => access(file).then(() => false, (e: NodeJS.Errn
  * Antigravity kennt kein SessionEnd (#29). Ausgetragen wird nur bei positivem Nachweis:
  * - gelöscht: Der Index ist lesbar, kennt das Gespräch nicht mehr, und weder `brain/<ID>`
  *   noch `conversations/<ID>.db` existieren, bei vorhandenen Elternordnern.
- * - Unteragent: Antigravity führt das Gespräch mit Elterngespräch (Forschungs- oder
+ * - Unteragent: Antigravity führt das Gespräch mit Elterngespräch und Tiefe > 0 (Forschungs- oder
  *   Selbst-Agent) und meldet es als ruhend. Es ist kein eigener Chat; meldet es sich erneut
  *   über den Hook, ist es wieder eingetragen.
  * Unlesbare Quellen ergeben nie ein Austragen.

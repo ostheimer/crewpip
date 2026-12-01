@@ -43,10 +43,18 @@ async function refreshNames() {
     const known = db.prepare("SELECT id, app FROM sessions WHERE app IN ('codex', 'claude', 'antigravity')").all() as unknown as { id: string; app: AppKind }[];
     if (await refreshAntigravityArchives(archivedAntigravity, known.filter(s => s.app === "antigravity").map(s => s.id))) inbox.emit("sessions");
     // Antigravity kennt kein SessionEnd: gelöschte Gespräche und fertige Unteragenten austragen (#29).
-    const openAntigravity = db.prepare("SELECT id, started_at FROM sessions WHERE app = 'antigravity' AND ended_at IS NULL").all() as unknown as { id: string; started_at: string }[];
-    for (const [id, reason] of await findEndedAntigravity(openAntigravity.map(s => ({ id: s.id, startedAt: s.started_at })))) {
-      inbox.endSession(id);
-      console.log(`[antigravity] ${id} ausgetragen (${reason === "deleted" ? "gelöscht" : "Unteragent fertig"})`);
+    try {
+      const openAntigravity = db.prepare("SELECT id, started_at, last_seen_at FROM sessions WHERE app = 'antigravity' AND ended_at IS NULL").all() as unknown as { id: string; started_at: string; last_seen_at: string }[];
+      const seen = new Map(openAntigravity.map(s => [s.id, s.last_seen_at]));
+      for (const [id, reason] of await findEndedAntigravity(openAntigravity.map(s => ({ id: s.id, startedAt: s.started_at })))) {
+        // Hat sich das Gespräch während der Prüfung per Hook gemeldet, bleibt es eingetragen.
+        const now = db.prepare("SELECT last_seen_at FROM sessions WHERE id = ? AND ended_at IS NULL").get(id) as { last_seen_at: string } | undefined;
+        if (!now || now.last_seen_at !== seen.get(id)) continue;
+        inbox.endSession(id);
+        console.log(`[antigravity] ${id} ausgetragen (${reason === "deleted" ? "gelöscht" : "Unteragent fertig"})`);
+      }
+    } catch (e) {
+      console.log(`[antigravity] Austragen fehlgeschlagen: ${(e as Error).message}`);
     }
     if (await names.refresh(known)) {
       board.confirmLegacyClaudeTitles();

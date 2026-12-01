@@ -69,7 +69,7 @@ Antigravity-Gespräch aus, wenn einer von zwei positiven Nachweisen vorliegt:
   Elternordner lesbar sind. Ein Gespräch, das jünger als 10 Minuten ist, bleibt unberührt,
   weil der Index neue Gespräche verzögert aufnimmt.
 - **Unteragent fertig:** Der Index führt das Gespräch mit Elterngespräch
-  (`parent_conversation_id` bzw. `nesting_depth > 0`, etwa Forschungs- oder Selbst-Agenten)
+  (`parent_conversation_id` und `nesting_depth > 0`, etwa Forschungs- oder Selbst-Agenten)
   und Laufstatus `CASCADE_RUN_STATUS_IDLE`. Antigravity startet solche Unteragenten aus einem
   Hauptgespräch; sie lösen dieselben Hooks aus, sind aber keine eigenen Chats. Am 01.12.2026
   waren 23 von 27 offenen Antigravity-Einträgen solche Unteragenten.
