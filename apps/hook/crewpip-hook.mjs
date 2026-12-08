@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 /**
- * CrewPip-Hook für Claude Code, Cursor, Codex und Antigravity.
+ * CrewPip-Hook für Claude Code, Cursor und Codex.
  *
- *   node crewpip-hook.mjs <claude|cursor|codex|antigravity> <session-start|prompt|stop|session-end>
- *
- * Antigravity kennt kein UserPromptSubmit; dort hängt "prompt" an PreInvocation, das vor jedem
- * Modellaufruf feuert. Ein Hinweis fordert zur Abholung über MCP auf.
+ *   node crewpip-hook.mjs <claude|cursor|codex> <session-start|prompt|stop|session-end>
  *
  * Liest das Hook-Payload der App von stdin, meldet es dem Daemon und übersetzt die
  * Antwort in das Ausgabeformat der jeweiligen App. Läuft der Daemon nicht oder geht
@@ -24,7 +21,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const [app, event] = process.argv.slice(2);
-const APPS = new Set(["claude", "cursor", "codex", "antigravity"]);
+const APPS = new Set(["claude", "cursor", "codex"]);
 const EVENTS = new Set(["session-start", "prompt", "stop", "session-end"]);
 
 /** Das Token liegt neben der Datenbank und ist nur für den Eigentümer lesbar. */
@@ -47,16 +44,11 @@ export function readStdinJson() {
 }
 
 export function sessionIdOf(app, payload) {
-  if (app === "antigravity") return payload.conversationId ?? null;
   if (app === "cursor") return payload.conversation_id ?? payload.session_id ?? null;
   return payload.session_id ?? null;
 }
 
 export function cwdOf(app, payload, env) {
-  // Antigravity: Projekt laut Doku aus workspacePaths; 2.33 schickt zusätzlich cwd mit (gemessen
-  // 20.11.2026, gleicher Wert). Der Hook selbst läuft in ~/.gemini/config, process.cwd() taugt
-  // dort nicht. Leere Werte zählen nicht.
-  if (app === "antigravity") return [payload.workspacePaths?.[0], payload.cwd].find((p) => typeof p === "string" && p) ?? null;
   if (app === "cursor") return payload.workspace_roots?.[0] ?? env.CURSOR_PROJECT_DIR ?? process.cwd();
   return payload.cwd ?? env.CLAUDE_PROJECT_DIR ?? process.cwd();
 }
@@ -96,31 +88,8 @@ export function renderSessionKey(key) {
   );
 }
 
-/**
- * Beginnt mit diesem "prompt" ein neuer menschlicher Turn? Nur Antigravity braucht das:
- * PreInvocation feuert vor jedem Modellaufruf, auch nach einem Stop mit "continue".
- * Gemessen mit 2.33 am 20.11.2026: invocationNum ist 0 beim ersten Modellaufruf nach einer
- * Eingabe des Menschen und zählt danach hoch, auch über ein "continue" hinweg. Fehlt das
- * Feld, gilt der Aufruf vorsichtshalber nicht als neuer Turn. Andere Apps: null (jeder
- * "prompt" ist ein menschlicher Prompt).
- */
-export function turnStartOf(app, payload) {
-  if (app !== "antigravity") return null;
-  return payload.invocationNum === 0;
-}
-
 /** Übersetzt die Daemon-Antwort in das Hook-Ausgabeformat der App. Gibt null zurück, wenn nichts auszugeben ist. */
 export function formatOutput(app, event, response) {
-  if (app === "antigravity") {
-    const notice = response?.inboxNotice === true;
-    const key = response?.sessionKey ? renderSessionKey(response.sessionKey) : null;
-    if (!notice && (!key || event === "stop")) return null;
-    const hint = notice ? "[CrewPip] Post wartet. Hole sie mit dem MCP-Werkzeug crewpip read_inbox ab." : null;
-    const text = [hint, key].filter(Boolean).join("\n\n");
-    if (event === "prompt" || event === "session-start") return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
-    if (event === "stop" && response.mayContinue !== false) return { decision: "continue", reason: text };
-    return null;
-  }
   const msgs = response?.messages ?? [];
   // Der Schlüssel geht nur über Ereignisse, die Kontext einspeisen. Bei "stop" wird der Turn
   // blockiert; das darf nie allein wegen des Schlüssels geschehen, sonst entsteht eine
@@ -156,14 +125,10 @@ export async function callDaemon({ app, event, payload, env, fetchImpl = fetch }
     cwd: cwdOf(app, payload, env),
     name: env.CREWPIP_SESSION_NAME ?? null,
     runId: env.CREWPIP_RUN ? Number(env.CREWPIP_RUN) : null,
-    turnStart: turnStartOf(app, payload),
     payload: { hook_event_name: payload.hook_event_name, stop_hook_active: payload.stop_hook_active, status: payload.status },
   };
   const token = readToken(env);
-  // Ein alter Daemon kennt den Hinweis-Endpunkt nicht. Während eines Updates bleibt Post
-  // deshalb liegen, statt noch über den alten, direkt quittierenden Hook verlorenzugehen.
-  const hookPath = app === "antigravity" ? "antigravity/notice" : app;
-  const res = await fetchImpl(`${base}/hooks/${hookPath}/${event}`, {
+  const res = await fetchImpl(`${base}/hooks/${app}/${event}`, {
     method: "POST",
     headers: { "content-type": "application/json", ...(token ? { "x-crewpip-token": token } : {}) },
     body: JSON.stringify(body),

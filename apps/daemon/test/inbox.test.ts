@@ -95,7 +95,7 @@ test("waitFor wacht bei passender Nachricht auf und ignoriert fremde", async () 
 
 test("waitFor lässt Post bei einem Abbruch vor der Abholung und beim Aufwachen liegen", async () => {
   const inbox = fresh();
-  inbox.upsertSession({ id: "c1", app: "antigravity", cwd: "/p/a" });
+  inbox.upsertSession({ id: "c1", app: "cursor", cwd: "/p/a" });
   const controller = new AbortController();
   // EventEmitter ruft bei emit auch einen Listener auf, der inzwischen entfernt wurde.
   inbox.once("message", () => controller.abort());

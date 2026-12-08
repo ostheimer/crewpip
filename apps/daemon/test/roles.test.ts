@@ -103,16 +103,16 @@ test("#28/1 Codex: nativer Name aus der App vergibt die Rolle, auch bei spätere
   assert.equal(role(inbox, "x2"), "director");
 });
 
-test("#28/1 Antigravity: Name vom Hook vergibt die Rolle bei Anmeldung", () => {
+test("#28/1 Cursor: Name vom Hook vergibt die Rolle bei Anmeldung", () => {
   const { inbox } = setup();
-  assert.equal(inbox.upsertSession({ id: "a1", app: "antigravity", cwd: "/p/firma", name: "PM firma" }).role, "pm");
+  assert.equal(inbox.upsertSession({ id: "a1", app: "cursor", cwd: "/p/firma", name: "PM firma" }).role, "pm");
 });
 
 // ---- Kriterium 2: genau ein PM/Director; Konflikte sichtbar statt still umgehängt ---------
 
 test("#28/2 Zweiter Namensanspruch derselben App hängt nicht still um: Inhaber behält, Konflikt wird genannt", () => {
   const { inbox, titles } = setup();
-  inbox.upsertSession({ id: "cl", app: "antigravity", cwd: "/p/mailaura", name: "PM mailaura" });
+  inbox.upsertSession({ id: "cl", app: "cursor", cwd: "/p/mailaura", name: "PM mailaura" });
   assert.equal(role(inbox, "cl"), "pm");
   // Ein Codex-Chat mit demselben Anspruch ist PM in Codex (#53), kein Konflikt.
   inbox.upsertSession({ id: "cx", app: "codex", cwd: "/p/mailaura" });
@@ -121,15 +121,15 @@ test("#28/2 Zweiter Namensanspruch derselben App hängt nicht still um: Inhaber 
   assert.equal(role(inbox, "cl"), "pm");
   assert.equal(role(inbox, "cx"), "pm");
   assert.equal(inbox.sessions().find((s) => s.id === "cx")!.roleConflict, null);
-  // Ein zweiter Antigravity-Chat hängt nicht um
-  inbox.upsertSession({ id: "ag", app: "antigravity", cwd: "/p/mailaura", name: "PM mailaura" });
+  // Ein zweiter Cursor-Chat hängt nicht um
+  inbox.upsertSession({ id: "ag", app: "cursor", cwd: "/p/mailaura", name: "PM mailaura" });
   assert.equal(role(inbox, "cl"), "pm");
   assert.equal(role(inbox, "ag"), null);
   const ag = inbox.sessions().find((s) => s.id === "ag")!;
   assert.deepEqual(ag.roleConflict && { role: ag.roleConflict.role, holderId: ag.roleConflict.holderId }, { role: "pm", holderId: "cl" });
   // Director genauso
-  inbox.upsertSession({ id: "d1", app: "antigravity", cwd: "/p/zentrale", name: "Director" });
-  inbox.upsertSession({ id: "d2", app: "antigravity", cwd: "/p/zentrale", name: "Director" });
+  inbox.upsertSession({ id: "d1", app: "cursor", cwd: "/p/zentrale", name: "Director" });
+  inbox.upsertSession({ id: "d2", app: "cursor", cwd: "/p/zentrale", name: "Director" });
   inbox.upsertSession({ id: "d3", app: "codex", cwd: "/p/zentrale", name: "Director" });
   assert.equal(role(inbox, "d1"), "director");
   assert.equal(role(inbox, "d2"), null);
@@ -215,19 +215,19 @@ test("#28/3+4 set_role: nur Inhaber derselben App, Director oder PM crewpip; pro
   inbox.setRole("cx-pm", "pm", "Test");
   inbox.upsertSession({ id: "cx-neu", app: "codex", cwd: "/p/claribill/.claude/worktrees/pm" });
   inbox.upsertSession({ id: "cl-pm", app: "claude", cwd: "/p/claribill/.claude/worktrees/cl", name: "PM claribill" });
-  inbox.upsertSession({ id: "fremd", app: "antigravity", cwd: "/p/anderes", name: "Worker anderes" });
+  inbox.upsertSession({ id: "fremd", app: "cursor", cwd: "/p/anderes", name: "Worker anderes" });
   inbox.upsertSession({ id: "dir", app: "cursor", cwd: "/p/zentrale", name: "Director" });
   inbox.upsertSession({ id: "pm-crewpip", app: "claude", cwd: "/p/crewpip", name: "PM crewpip" });
   inbox.upsertSession({ id: "pm-other", app: "codex", cwd: "/p/other", name: "PM other" });
   assert.equal(role(inbox, "cl-pm"), "pm", "PM in Claude neben dem Codex-PM");
 
   // Wartende Post an einen PM ohne Empfänger
-  inbox.upsertSession({ id: "leer", app: "antigravity", cwd: "/p/leer/.claude/worktrees/w" });
+  inbox.upsertSession({ id: "leer", app: "cursor", cwd: "/p/leer/.claude/worktrees/w" });
   const waiting = inbox.post({ sessionId: "fremd" }, "pm:leer", "Für den künftigen PM");
   assert.deepEqual(waiting.pending, []);
 
   // Fremde dürfen nicht
-  const denied = await d.call("antigravity", "/p/anderes", "set_role", { session: "session:cx-neu", role: "pm" });
+  const denied = await d.call("cursor", "/p/anderes", "set_role", { session: "session:cx-neu", role: "pm" });
   assert.equal(denied.isError, true);
   assert.equal(role(inbox, "cx-pm"), "pm");
   const deniedPm = await d.call("codex", "/p/other", "set_role", { session: "cx-neu", role: "pm" });
@@ -268,7 +268,7 @@ test("#28/3+4 set_role: nur Inhaber derselben App, Director oder PM crewpip; pro
   inbox.upsertSession({ id: "pm-other-2", app: "codex", cwd: "/p/other/.claude/worktrees/y" });
   titles.set("codex:pm-other-2", "PM other");
   inbox.syncNameRoles?.();
-  const listed = await d.call("antigravity", "/p/anderes", "list_sessions", {});
+  const listed = await d.call("cursor", "/p/anderes", "list_sessions", {});
   assert.match(listed.text, /Konflikt: beansprucht PM per Namen, die Rolle hat Codex · PM other/);
   assert.match(listed.text, /Konflikt: beansprucht PM per Namen, die Rolle hat Codex · PM claribill/);
   assert.doesNotMatch(listed.text, /die Rolle hat Claude/);

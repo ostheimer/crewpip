@@ -27,7 +27,7 @@ export const sessions = [
   session("shop-api", "cursor", "api-client", "connected"),
   session("web-app", "claude", "PM web-app", "connected", "pm"),
   session("web-app", "claude", "#31 Layout", "connected"),
-  session("web-app", "antigravity", "Antigravity 1", "connected"),
+  session("web-app", "cursor", "Cursor 1", "connected"),
   session("docs-site", "codex", "PM docs-site", "connected", "pm"),
   session("billing", "claude", "PM billing", "connected", "pm"),
   session("billing", "codex", "#3 Mahnungen", "no-hook"),

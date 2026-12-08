@@ -6,7 +6,9 @@ import { WebSocketServer, WebSocket } from "ws";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
   HOOK_EVENTS,
+  RETIRED_APPS,
   SESSION_ROLES,
+  appKindOf,
   type AppKind,
   type HookRequest,
   type HookResponse,
@@ -23,10 +25,10 @@ import { createMcpServer } from "./mcp.js";
 import { createAuth, hostAllowed } from "./auth.js";
 import { systemProbe, type ProcessProbe } from "./peer.js";
 
-const APP_KINDS: AppKind[] = ["claude", "cursor", "codex", "antigravity", "other"];
-
-function appKind(v: unknown): AppKind {
-  return APP_KINDS.includes(v as AppKind) ? (v as AppKind) : "other";
+/** Hinweis, wenn die Anfrage von einer entfernten App kommt (#65); sonst null. */
+function retiredHint(...apps: unknown[]): string | null {
+  for (const a of apps) if (typeof a === "string" && RETIRED_APPS[a]) return RETIRED_APPS[a]!;
+  return null;
 }
 
 export interface DaemonHandle {
@@ -50,7 +52,6 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
   } = {}): DaemonHandle {
   const log = opts.log ?? ((l: string) => console.log(l));
   const probe = opts.probe ?? systemProbe();
-  const antigravityNotices = new Map<string, { firstPending: number; prompt: boolean; stop: boolean }>();
   const app = express();
   app.use(express.json({ limit: "2mb" }));
 
@@ -67,7 +68,12 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
   // Ein zustandsloser Transport pro Anfrage. Die App steckt in der URL, die Session
   // erkennt der Daemon am Prozess, der die Verbindung hält, notfalls am Arbeitsverzeichnis.
   app.post("/mcp/:app", async (req: Request, res: Response) => {
-    const kind = appKind(req.query.app ?? req.params.app);
+    const retired = retiredHint(req.query.app, req.params.app);
+    if (retired) {
+      res.status(410).json({ error: retired });
+      return;
+    }
+    const kind = appKindOf(req.query.app ?? req.params.app);
     const sock = { remoteAddress: req.socket.remoteAddress, remotePort: req.socket.remotePort, localAddress: req.socket.localAddress, localPort: req.socket.localPort };
     const server = createMcpServer(inbox, board, runner, kind, () => probe.owner(sock));
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
@@ -91,17 +97,23 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
   });
 
   // -------------------------------------------------------------- Hooks
-  app.post(["/hooks/:app/:event", "/hooks/antigravity/notice/:event"], async (req: Request, res: Response) => {
+  app.post("/hooks/:app/:event", async (req: Request, res: Response) => {
     const event = req.params.event as string;
     if (!(HOOK_EVENTS as readonly string[]).includes(event)) {
       res.status(404).json({ error: `Unbekanntes Hook-Ereignis: ${event}` });
       return;
     }
     const body = (req.body ?? {}) as Partial<HookRequest>;
-    const kind = req.params.app ? appKind(body.app ?? req.params.app) : "antigravity";
+    const response: HookResponse = { session: null, messages: [], mayContinue: true };
+    if (retiredHint(req.params.app, body.app)) {
+      // Eine entfernte App meldet keinen Chat mehr an; ihr Hook bekommt eine leere Antwort.
+      log(`[hooks] ${req.params.app}/${event}: App nicht mehr angebunden, verworfen`);
+      res.json(response);
+      return;
+    }
+    const kind = appKindOf(body.app ?? req.params.app);
     const sessionId = typeof body.sessionId === "string" && body.sessionId ? body.sessionId : null;
     const cwd = typeof body.cwd === "string" && body.cwd ? body.cwd : null;
-    const response: HookResponse = { session: null, messages: [], mayContinue: true };
     if (!sessionId || !cwd) {
       // Ohne beides lässt sich der Aufruf keiner Session zuordnen. Festhalten, damit ein Chat
       // auf „Ohne Hook“ erklärbar ist (#21); keine Inhalte.
@@ -133,67 +145,30 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
       }
     }
 
-    // Antigravity meldet "prompt" vor jedem Modellaufruf (PreInvocation); nur der erste nach einer
-    // Eingabe des Menschen ist ein neuer Turn.
-    const turnStart = body.turnStart !== false;
-    const startsTurn = event === "session-start" || (event === "prompt" && turnStart);
-    if (kind === "antigravity" && req.params.app && event !== "session-end") {
-      // Ein alter Hook versteht inboxNotice nicht. Seine Anmeldung darf den ersten Hinweis
-      // für den aktualisierten Hook im selben Turn nicht verbrauchen.
-      if (startsTurn && inbox.needsSessionKey(session.id)) response.sessionKey = inbox.sessionKey(session.id);
-      res.json(response);
-      return;
-    }
-    if (startsTurn) inbox.resetStopContinuations(session.id);
-    if (kind === "antigravity" && event !== "session-end") {
-      // Vor der Abholung können Hooks verloren gehen. Nur die erste offene ID dient zur
-      // Entprellung des Hinweises; ein Neustart darf wieder erinnern.
-      const firstPending = inbox.pendingFor(session.id, 1)[0]?.id;
-      if (firstPending === undefined) antigravityNotices.delete(session.id);
-      else {
-        let notice = antigravityNotices.get(session.id);
-        const newTurnAfterStop = event === "prompt" && turnStart && notice?.stop;
-        if (!notice || notice.firstPending !== firstPending || event === "session-start" || newTurnAfterStop) {
-          notice = { firstPending, prompt: false, stop: false };
-          antigravityNotices.set(session.id, notice);
-        }
-        const phase = event === "stop" ? "stop" : "prompt";
-        if (!notice[phase]) {
-          if (phase === "stop") response.mayContinue = inbox.countStopContinuation(session.id, config.maxStopContinuations);
+    if (event === "session-start" || event === "prompt") inbox.resetStopContinuations(session.id);
+    switch (event) {
+      case "session-start":
+        response.messages = inbox.take(session.id, "hook-start");
+        break;
+      case "prompt":
+        response.messages = inbox.take(session.id, "hook-prompt");
+        break;
+      case "stop": {
+        const pending = inbox.pendingFor(session.id);
+        if (pending.length) {
+          response.mayContinue = inbox.countStopContinuation(session.id, config.maxStopContinuations);
           if (response.mayContinue) {
-            notice.prompt = true;
-            if (phase === "stop") notice.stop = true;
-            response.inboxNotice = true;
-            if (phase === "stop") inbox.setStatus(session.id, "working");
-          }
+            response.messages = inbox.take(session.id, "hook-stop");
+            inbox.setStatus(session.id, "working");
+          } else log(`[hooks] ${session.label}: Schleifensperre, ${pending.length} Nachricht(en) bleiben liegen`);
         }
+        break;
       }
-    } else {
-      switch (event) {
-        case "session-start":
-          response.messages = inbox.take(session.id, "hook-start");
-          break;
-        case "prompt":
-          response.messages = inbox.take(session.id, "hook-prompt");
-          break;
-        case "stop": {
-          const pending = inbox.pendingFor(session.id);
-          if (pending.length) {
-            response.mayContinue = inbox.countStopContinuation(session.id, config.maxStopContinuations);
-            if (response.mayContinue) {
-              response.messages = inbox.take(session.id, "hook-stop");
-              inbox.setStatus(session.id, "working");
-            } else log(`[hooks] ${session.label}: Schleifensperre, ${pending.length} Nachricht(en) bleiben liegen`);
-          }
-          break;
-        }
-        case "session-end":
-          antigravityNotices.delete(session.id);
-          inbox.endSession(session.id);
-          break;
-        default:
-          break;
-      }
+      case "session-end":
+        inbox.endSession(session.id);
+        break;
+      default:
+        break;
     }
 
     // Teilen sich mehrere Chats dieser App Prozess und Verzeichnis, kann CrewPip sie am
@@ -205,13 +180,10 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     // Post zugestellt wird; dann reist der Schlüssel mit. Ein Stop allein für den Schlüssel
     // wäre eine Schleife und bleibt ausgeschlossen. Bei Codex ist der Stop-Weg gemessen der
     // einzige, der ankommt (Befund des Codex-PM zu #46).
-    //
-    // Bei Antigravity läuft "prompt" vor jedem Modellaufruf. Der Schlüssel kommt dort nur
-    // zum Turn-Beginn oder zusammen mit dem Hinweis auf wartende Post.
-    const hasPost = response.messages.length > 0 || response.inboxNotice === true;
+    const hasPost = response.messages.length > 0;
     const schluesselWeg =
       event === "session-start" ||
-      (event === "prompt" && (turnStart || hasPost)) ||
+      event === "prompt" ||
       (event === "stop" && hasPost);
     if (schluesselWeg && inbox.needsSessionKey(session.id)) {
       response.sessionKey = inbox.sessionKey(session.id);

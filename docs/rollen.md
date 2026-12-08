@@ -31,8 +31,8 @@ lehnt CrewPip ab. Exklusiv ist eine Rolle je Projekt und App, beim Director je A
 ## Rolle vergeben und wechseln
 
 CrewPip leitet die Rolle aus dem wirksamen Anzeigenamen ab („PM …“, „Director“, „Worker …“),
-gleich woher der Name stammt: `/rename` in Claude Code, Titel in Codex oder Claude Desktop, Name
-vom Hook (Antigravity). Die Rolle gilt in der App des Chats. Ausgewertet wird bei der Anmeldung
+gleich woher der Name stammt: `/rename` in Claude Code, Titel in Codex oder Claude Desktop.
+Die Rolle gilt in der App des Chats. Ausgewertet wird bei der Anmeldung
 und bei jeder Namensänderung. Für den Director muss der vollständige Titel `Director` lauten,
 für den PM `PM <projekt>` (ein Wort, optional mit Zusatz in Klammern, etwa `PM CMM (Mac Studio)`).
 Gewöhnliche Aufgabentitel wie „PM-Rolle prüfen“ oder „Director-Anweisungen einholen“

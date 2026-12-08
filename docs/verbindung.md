@@ -1,7 +1,7 @@
 # Wann ein Chat als verbunden gilt
 
 Das Dashboard zeigt unter „Chats an CrewPip“ je Repo jeden eingetragenen Chat mit einem von
-sieben Zuständen. Die Regel steht in `connectionOf` (`apps/daemon/src/inbox.ts`) und ist in
+fünf Zuständen. Die Regel steht in `connectionOf` (`apps/daemon/src/inbox.ts`) und ist in
 `apps/daemon/test/connection.test.ts` getestet. Das MCP-Werkzeug `list_sessions` nennt
 denselben Zustand als `verbindung=…`.
 
@@ -10,10 +10,8 @@ denselben Zustand als `verbindung=…`.
 | Post kommt an (`connected`) | nicht ausgetragen, der Hook hat sich mindestens einmal gemeldet, der Agent-Prozess läuft | Post kommt beim nächsten Turn an, auch wenn der Chat gerade ruht. |
 | Ohne Hook (`no-hook`) | eingetragen, aber nie über den Hook gemeldet (nur Claude-Registry oder nur MCP-Aufruf) | CrewPip kennt den Chat, aber ob Post von selbst ankommt, ist offen. Meldet sich der Hook auch nach dem nächsten Turn nicht, Chat neu starten oder Einrichtung prüfen. |
 | Neustart nötig (`restart-needed`) | Claude: der Prozess läuft, hat seit seinem Start mindestens einen Turn beendet (Registry `status` = `idle`, letzte Statusänderung mindestens 10 s nach dem Start und mindestens 10 s her), aber kein Hook kam aus diesem Prozess | Der Chat hat die CrewPip-Hooks nicht geladen. Nur ein Neustart des Chats hilft (siehe unten). |
-| Unbestätigt (`unconfirmed`) | Archivstatus der laufenden App nicht überprüfbar | Ein gemeinsamer Prozess allein belegt keine Zustellung an dieses Gespräch. |
-| Archiviert (`archived`) | der Suchindex der Antigravity-App kennzeichnet das Gespräch als archiviert | Post bleibt für den nächsten Kontakt liegen. |
 | Veraltet (`stale`) | der Agent-Prozess läuft nicht mehr, der Eintrag ist aber offen | Liegen gebliebener Eintrag. |
-| Beendet (`ended`) | ausgetragen (SessionEnd, Claude-Registry, Platzhalter abgelöst, Antigravity-Gespräch gelöscht oder Unteragent fertig, oder von Hand) | erscheint nicht in der Übersicht. |
+| Beendet (`ended`) | ausgetragen (SessionEnd, Claude-Registry, Platzhalter abgelöst oder von Hand) | erscheint nicht in der Übersicht. |
 
 ## Signale
 
@@ -31,8 +29,7 @@ denselben Zustand als `verbindung=…`.
   (ältere Claude-Version), bleibt es bei „Ohne Hook“.
 - **Prozess lebt:** Für Claude Code die PID aus der Registry `~/.claude/sessions`, sonst der
   Agent an der Spitze der Prozesskette (bei Codex der gemeinsame `codex`-Prozess der
-  ChatGPT-App, bei Antigravity der gemeinsame `language_server` der App). Geprüft mit
-  `kill(pid, 0)`.
+  ChatGPT-App). Geprüft mit `kill(pid, 0)`.
 - **Letzter Kontakt:** `last_seen_at`, gesetzt bei jedem Hook- und MCP-Kontakt. Er wird
   angezeigt, entscheidet aber nicht über den Zustand.
 
@@ -46,40 +43,6 @@ Prozesszustand ist deshalb das tragfähigere Signal.
 
 Grenze: Ein Codex-Thread, der ohne `SessionEnd` verschwindet, bleibt verbunden, solange die
 ChatGPT-App läuft. Der letzte Kontakt steht deshalb an jedem Chat dabei.
-
-Antigravity (gemessen mit 2.33 am 20.11.2026): Der Hook läuft direkt unter dem
-`language_server` der App, Kette `language_server` → `Antigravity`. Alle Gespräche teilen diesen
-Prozess. Antigravity kennt kein `SessionEnd`. Seit App-Version 2.34 ist eine zusätzliche
-Quelle geprüft: `~/.gemini/antigravity/conversation_summaries.db` (Suchschema 3). CrewPip
-liest beim Start und alle 30 Sekunden den App-Eintrag (`app_data_dir = antigravity`), seinen
-Suchindex-Kopf (`chunk_index = -1`) und die kleine `annotations/<ID>.pbtxt` für registrierte
-App-Gespräche. Ein Archivkennzeichen in einer der beiden Quellen ergibt „Archiviert“.
-Widersprechen die Quellen einander, gilt zunächst der Archivnachweis. Sind die Daten
-unlesbar, fehlt der App-Eintrag oder ist das Indexschema unbekannt, bleibt ein bereits
-bestätigtes Archiv im laufenden Dienst erhalten. Sonst erscheint ein lebender App-Prozess
-mit ungeklärtem Gesprächszustand als „Unbestätigt“. Wieder lesbare Metadaten können die
-reguläre Prozessanzeige herstellen. Ein fehlender Eintrag allein belegt kein Löschen. Archivierung ändert weder Zustellung
-noch Rollen.
-
-Austragen ohne `SessionEnd` (#29): Beim selben 30-Sekunden-Abgleich trägt CrewPip ein
-Antigravity-Gespräch aus, wenn einer von zwei positiven Nachweisen vorliegt:
-
-- **Gelöscht:** Der Suchindex (Schema 3) ist lesbar und kennt die Gesprächs-ID in keiner App
-  mehr, und weder `brain/<ID>` noch `conversations/<ID>.db` existieren, obwohl beide
-  Elternordner lesbar sind. Ein Gespräch, das jünger als 10 Minuten ist, bleibt unberührt,
-  weil der Index neue Gespräche verzögert aufnimmt.
-- **Unteragent fertig:** Der Index führt das Gespräch mit Elterngespräch
-  (`parent_conversation_id` und `nesting_depth > 0`, etwa Forschungs- oder Selbst-Agenten)
-  und Laufstatus `CASCADE_RUN_STATUS_IDLE`. Antigravity startet solche Unteragenten aus einem
-  Hauptgespräch; sie lösen dieselben Hooks aus, sind aber keine eigenen Chats. Am 01.12.2026
-  waren 23 von 27 offenen Antigravity-Einträgen solche Unteragenten.
-
-Ausgetragen heißt wie bei den anderen Apps: `ended_at` wird gesetzt, Nachrichten und
-Zustellungen bleiben erhalten. Meldet sich das Gespräch erneut über den Hook, etwa ein
-wieder gestarteter Unteragent, ist es wieder eingetragen. Unlesbare Quellen tragen nie aus.
-Ein Zeitfenster für lange ruhende, aber vorhandene Hauptgespräche gibt es weiterhin nicht
-(siehe oben); archivierte bleiben als „Archiviert“ sichtbar. Die Hooks in `~/.gemini/config/hooks.json` gelten laut Doku auch für Antigravity-IDE und -CLI;
-geprüft ist bisher nur die App.
 
 Das Dashboard holt die Sitzungen zusätzlich alle 30 Sekunden neu, weil das Ende eines
 Prozesses kein Ereignis auslöst.

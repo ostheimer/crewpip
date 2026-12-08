@@ -1,14 +1,32 @@
 /** Gemeinsame Typen für Daemon, Hook-Skript und Web-UI. */
 
-export type AppKind = "claude" | "cursor" | "codex" | "antigravity" | "other";
+export type AppKind = "claude" | "cursor" | "codex" | "other";
 
 export const APP_LABELS: Record<AppKind, string> = {
   claude: "Claude",
   cursor: "Cursor",
   codex: "Codex",
-  antigravity: "Antigravity",
   other: "App",
 };
+
+/**
+ * Apps, die CrewPip früher angebunden hat. Post an sie wird mit diesem Hinweis abgelehnt,
+ * ihre Hooks melden keinen Chat mehr an. Ihre alten Sitzungen und Nachrichten bleiben als
+ * Historie und erscheinen als „App“ (#65).
+ */
+export const RETIRED_APPS: Readonly<Record<string, string>> = {
+  antigravity: "Antigravity ist seit #65 nicht mehr an CrewPip angebunden. Erreichbar sind Chats in Claude, Codex und Cursor.",
+};
+
+/** App aus Datenbank oder Anfrage; Unbekanntes und Entferntes gilt als "other". */
+export function appKindOf(raw: unknown): AppKind {
+  return typeof raw === "string" && raw in APP_LABELS ? (raw as AppKind) : "other";
+}
+
+function refuseRetired(app: string): void {
+  const hint = RETIRED_APPS[app];
+  if (hint) throw new Error(`Abgelehnt: ${hint}`);
+}
 
 export const HOOK_EVENTS = ["session-start", "prompt", "stop", "session-end", "turn-complete"] as const;
 export type HookEvent = (typeof HOOK_EVENTS)[number];
@@ -24,11 +42,9 @@ export type SessionStatus = "idle" | "working" | "ended";
  * - "restart-needed": der Prozess läuft und hatte seit seinem Start einen Turn, aber von ihm
  *   kam nie ein Hook. Er hat die CrewPip-Hooks nicht geladen; erst ein Neustart hilft (#21).
  * - "stale": der Agent-Prozess läuft nicht mehr, der Eintrag ist liegen geblieben.
- * - "unconfirmed": CrewPip kann den Archivstatus der laufenden Antigravity-App nicht bestätigen.
- * - "archived": die Antigravity-App führt dieses Gespräch im lokalen Archiv.
  * - "ended": ausgetragen.
  */
-export const CONNECTION_STATES = ["connected", "no-hook", "restart-needed", "stale", "archived", "unconfirmed", "ended"] as const;
+export const CONNECTION_STATES = ["connected", "no-hook", "restart-needed", "stale", "ended"] as const;
 export type ConnectionState = (typeof CONNECTION_STATES)[number];
 
 export const SESSION_ROLES = ["director", "pm", "worker"] as const;
@@ -326,21 +342,12 @@ export interface HookRequest {
   name?: string | null;
   /** Nummer des Laufs aus CREWPIP_RUN, wenn CrewPip diese Session gestartet hat */
   runId?: number | null;
-  /**
-   * Nur Antigravity: false, wenn "prompt" ein weiterer Modellaufruf im selben Turn ist
-   * (PreInvocation mit invocationNum > 0). Dann bleibt die Schleifensperre stehen und der
-   * Sitzungsschlüssel wird nicht erneut eingespielt. Fehlt das Feld, ist jeder "prompt" ein
-   * menschlicher Prompt.
-   */
-  turnStart?: boolean | null;
   payload?: unknown;
 }
 
 export interface HookResponse {
   session: { id: string; label: string } | null;
   messages: Message[];
-  /** Antigravity soll über MCP abholen. Die Post bleibt bis dahin im Postfach. */
-  inboxNotice?: boolean;
   /** Nur bei "stop": false, wenn die Schleifensperre greift */
   mayContinue: boolean;
   /**
@@ -371,9 +378,10 @@ function splitApp(rest: string, raw: string, lenient = false): { rest: string; a
   const i = rest.lastIndexOf("@");
   if (i < 0) return { rest };
   const app = rest.slice(i + 1).trim().toLowerCase();
+  refuseRetired(app);
   if (!(app in APP_LABELS) || app === "other") {
     if (lenient) return { rest };
-    throw new Error(`Unbekannte App in "${raw}" (erlaubt: @claude, @cursor, @codex, @antigravity)`);
+    throw new Error(`Unbekannte App in "${raw}" (erlaubt: @claude, @cursor, @codex)`);
   }
   const head = rest.slice(0, i).trim();
   if (!head) throw new Error(`Leeres Ziel: "${raw}"`);
@@ -399,6 +407,7 @@ export function parseTarget(raw: string): Target {
     case "project":
       return { kind: "project", name: rest };
     case "app":
+      refuseRetired(rest.toLowerCase());
       if (!(rest in APP_LABELS)) throw new Error(`Unbekannte App: "${rest}"`);
       return { kind: "app", app: rest as AppKind };
     case "pm": {
@@ -409,7 +418,7 @@ export function parseTarget(raw: string): Target {
       return { kind: "human", name: rest };
     default:
       throw new Error(
-        `Unbekanntes Ziel: "${raw}" (erlaubt: session:<id>, project:<name>, app:<claude|cursor|codex|antigravity>, pm:<projekt>[@<app>], director[@<app>], human:<name>, all)`,
+        `Unbekanntes Ziel: "${raw}" (erlaubt: session:<id>, project:<name>, app:<claude|cursor|codex>, pm:<projekt>[@<app>], director[@<app>], human:<name>, all)`,
       );
   }
 }
@@ -466,5 +475,5 @@ export function projectDisplay(project: string, worktree: string | null): string
 }
 
 export function sessionLabel(app: AppKind, project: string, name: string, worktree: string | null = null): string {
-  return `${APP_LABELS[app]} · ${projectDisplay(project, worktree)} / ${name}`;
+  return `${APP_LABELS[appKindOf(app)]} · ${projectDisplay(project, worktree)} / ${name}`;
 }

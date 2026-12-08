@@ -290,4 +290,14 @@ export const MIGRATIONS: Migration[] = [
           AND (c.to_session IS NULL OR (SELECT t.app FROM sessions t WHERE t.id = c.to_session) = sessions.app))`);
     },
   },
+  {
+    id: "0014-antigravity-austragen",
+    title: "Offene Sitzungen der entfernten App Antigravity beenden (#65)",
+    up: (db) => {
+      // Die App ist nicht mehr angebunden. Ihre Sitzungen werden beendet, nicht gelöscht:
+      // Nachrichten und Zustellungen verweisen auf sie und bleiben als Historie erhalten.
+      db.exec(`UPDATE sessions SET ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), status = 'ended'
+        WHERE app = 'antigravity' AND ended_at IS NULL`);
+    },
+  },
 ];

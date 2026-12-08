@@ -79,56 +79,12 @@ test("Sitzungsschlüssel bei stop nur mit Nachrichten, nie allein (Aufgabe #46)"
   assert.equal(formatOutput("codex", "session-end", { messages: [], sessionKey: "k-ende" }), null);
 });
 
-test("Antigravity (#20): Gespräch über conversationId, Projekt über workspacePaths", () => {
-  const p = { conversationId: "ag-conv-1", workspacePaths: ["/p/ag-projekt", "/p/zweit"], lastUserInput: "Fix den Test" };
-  assert.equal(sessionIdOf("antigravity", p), "ag-conv-1");
-  assert.equal(cwdOf("antigravity", p, {}), "/p/ag-projekt");
-  // Antigravity 2.33 schickt zusätzlich cwd mit; es dient nur als Rückfall, leere Werte zählen nicht.
-  assert.equal(cwdOf("antigravity", { ...p, cwd: "/p/anders" }, {}), "/p/ag-projekt");
-  assert.equal(cwdOf("antigravity", { conversationId: "x", workspacePaths: [""], cwd: "/p/echt" }, {}), "/p/echt");
-  assert.equal(cwdOf("antigravity", { conversationId: "x" }, {}), null, "ohne Projekt keine Anmeldung, nie ~/.gemini/config");
-});
-
-test("Antigravity meldet wartende Post mit festem Systemhinweis und eigenem Schlüssel", () => {
-  for (const event of ["session-start", "prompt"]) {
-    assert.equal(formatOutput("antigravity", event, { messages: [] }), null);
-    const result = formatOutput("antigravity", event, { inboxNotice: true, sessionKey: "k1", messages: msgs });
-    const text = result.injectSteps[0].systemMessage.systemMessage;
-    assert.match(text, /read_inbox/);
-    assert.match(text, /Sitzungsschlüssel: k1/);
-    assert.ok(!text.includes(msgs[0].text));
-    assert.equal(result.terminationBehavior, undefined);
-    const onlyKey = formatOutput("antigravity", event, { sessionKey: "k1" });
-    assert.match(onlyKey.injectSteps[0].systemMessage.systemMessage, /Sitzungsschlüssel: k1/);
-  }
-  const stop = formatOutput("antigravity", "stop", { inboxNotice: true, sessionKey: "k1" });
-  assert.equal(stop.decision, "continue");
-  assert.match(stop.reason, /read_inbox/);
-  assert.match(stop.reason, /Sitzungsschlüssel: k1/);
-  assert.equal(formatOutput("antigravity", "stop", { messages: [], sessionKey: "k" }), null);
-});
-
-test("Antigravity (#20): callDaemon meldet Turn-Beginn nur bei invocationNum 0, ohne Prompt-Text", async () => {
+test("callDaemon schickt keinen Prompt-Text an den Daemon", async () => {
   let seen;
   const fetchImpl = async (url, init) => { seen = { url, body: JSON.parse(init.body) }; return { ok: true, json: async () => ({ session: null, messages: [], mayContinue: true }) }; };
-  const payload = { conversationId: "c1", workspacePaths: ["/p/x"], lastUserInput: "geheimer Prompt", invocationNum: 0 };
-  await callDaemon({ app: "antigravity", event: "prompt", payload, env: {}, fetchImpl });
-  assert.equal(seen.url, "http://127.0.0.1:7357/hooks/antigravity/notice/prompt");
-  assert.equal(seen.body.sessionId, "c1");
+  await callDaemon({ app: "claude", event: "prompt", payload: { session_id: "s", cwd: "/p/x", prompt: "geheimer Prompt" }, env: {}, fetchImpl });
+  assert.equal(seen.url, "http://127.0.0.1:7357/hooks/claude/prompt");
+  assert.equal(seen.body.sessionId, "s");
   assert.equal(seen.body.cwd, "/p/x");
-  assert.equal(seen.body.turnStart, true, "erster Modellaufruf nach Eingabe des Menschen");
   assert.ok(!JSON.stringify(seen.body).includes("geheimer Prompt"), "Prompt-Text verlässt den Hook nicht");
-  // Gemessen: nach einem Stop mit "continue" kommt PreInvocation mit invocationNum 1.
-  await callDaemon({ app: "antigravity", event: "prompt", payload: { ...payload, invocationNum: 1 }, env: {}, fetchImpl });
-  assert.equal(seen.body.turnStart, false);
-  await callDaemon({ app: "antigravity", event: "prompt", payload: { conversationId: "c1", workspacePaths: ["/p/x"] }, env: {}, fetchImpl });
-  assert.equal(seen.body.turnStart, false, "ohne invocationNum vorsichtshalber kein neuer Turn");
-  await callDaemon({ app: "claude", event: "prompt", payload: { session_id: "s", cwd: "/p" }, env: {}, fetchImpl });
-  assert.equal(seen.body.turnStart, null, "andere Apps: jeder prompt ist ein menschlicher Prompt");
-});
-
-test("Antigravity (#20): Skript akzeptiert die App und endet still ohne Daemon", () => {
-  const r = spawnSync("node", [script, "antigravity", "prompt"], { input: JSON.stringify({ conversationId: "c", workspacePaths: ["/p"] }), env: { ...process.env, CREWPIP_URL: "http://127.0.0.1:1", CREWPIP_HOOK_TIMEOUT_MS: "500" }, encoding: "utf8" });
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout, "");
 });

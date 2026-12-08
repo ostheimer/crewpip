@@ -30,7 +30,7 @@ test("#65 Post an die entfernte App wird verständlich abgelehnt", () => {
   for (const ziel of [`app:${RETIRED}`, `pm:crewpip@${RETIRED}`, `director@${RETIRED}`]) {
     assert.throws(() => inbox.post({ sessionId: "absender" }, ziel, "Hallo"), /nicht mehr an CrewPip angebunden/, ziel);
   }
-  assert.equal(inbox.messages().length, 0, "nichts abgelegt");
+  assert.equal(inbox.recent().length, 0, "nichts abgelegt");
 });
 
 test("#65 Hooks der entfernten App melden keinen Chat an", async () => {
@@ -40,7 +40,7 @@ test("#65 Hooks der entfernten App melden keinen Chat an", async () => {
   await new Promise<void>((r) => daemon.server.listen(0, "127.0.0.1", r));
   try {
     const base = `http://127.0.0.1:${(daemon.server.address() as net.AddressInfo).port}`;
-    for (const url of [`${base}/hooks/${RETIRED}/session-start`, `${base}/hooks/${RETIRED}/notice/session-start`, `${base}/hooks/other/session-start`]) {
+    for (const url of [`${base}/hooks/${RETIRED}/session-start`, `${base}/hooks/other/session-start`]) {
       const res = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -86,7 +86,7 @@ test("#65 Umzug beendet offene Sitzungen der entfernten App; Nachrichten und Zus
   assert.deepEqual(inbox.sessions().map((s) => s.id), ["cl"], "list_sessions zeigt nur noch die übrigen Apps");
   for (const s of inbox.sessions({ includeEnded: true })) assert.notEqual(s.app, RETIRED, "Historie zeigt keine unbekannte App");
 
-  const [m] = inbox.messages();
+  const [m] = inbox.recent();
   assert.equal(m?.text, "Alte Post", "Nachricht bleibt erhalten");
   assert.equal(m?.from.kind === "session" ? m.from.app : null, "other", "Absender wird als App ohne eigenes Zeichen gezeigt");
   assert.deepEqual(m?.deliveries.map((d) => d.sessionId), ["cl"], "Zustellung bleibt erhalten");

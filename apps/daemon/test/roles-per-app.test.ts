@@ -29,7 +29,7 @@ function firma() {
   inbox.upsertSession({ id: "pm-codex", app: "codex", cwd: "/p/firmenwebseiten-at", name: "PM firmenwebseiten-at" });
   inbox.upsertSession({ id: "codex-chat", app: "codex", cwd: "/p/kunde", name: "Codex-Arbeitschat" });
   inbox.upsertSession({ id: "pm-cmm", app: "claude", cwd: "/p/cmm", name: "PM cmm" });
-  inbox.upsertSession({ id: "ag-chat", app: "antigravity", cwd: "/p/kunde", name: "Antigravity-Chat" });
+  inbox.upsertSession({ id: "ag-chat", app: "cursor", cwd: "/p/kunde", name: "Cursor-Chat" });
   inbox.syncNameRoles();
   return ctx;
 }
@@ -73,12 +73,12 @@ test("#53 Beispiel 4: Claude an Claude lehnt CrewPip mit Hinweis auf den Weg von
   assert.equal(inbox.recent().length, 0, "nichts abgelegt");
 });
 
-test("#53 Beispiel 5: Antigravity an pm:<projekt> landet nicht beim Claude-PM", () => {
+test("#53 Beispiel 5: Cursor an pm:<projekt> landet nicht beim Claude-PM", () => {
   const { inbox } = firma();
-  inbox.upsertSession({ id: "pm-ag", app: "antigravity", cwd: "/p/firmenwebseiten-at", name: "PM firmenwebseiten-at" });
+  inbox.upsertSession({ id: "pm-ag", app: "cursor", cwd: "/p/firmenwebseiten-at", name: "PM firmenwebseiten-at" });
   inbox.syncNameRoles();
-  const m = inbox.post({ sessionId: "ag-chat" }, "pm:firmenwebseiten-at", "Aus Antigravity");
-  assert.deepEqual(m.to, { kind: "pm", project: "firmenwebseiten-at", app: "antigravity" });
+  const m = inbox.post({ sessionId: "ag-chat" }, "pm:firmenwebseiten-at", "Aus Cursor");
+  assert.deepEqual(m.to, { kind: "pm", project: "firmenwebseiten-at", app: "cursor" });
   assert.deepEqual(pendingIds(inbox, "pm-ag"), [m.id]);
   assert.deepEqual(pendingIds(inbox, "pm-claude"), []);
   assert.deepEqual(pendingIds(inbox, "pm-codex"), []);
