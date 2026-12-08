@@ -29,7 +29,7 @@ test("Matrix-Ableitung: Zeilen je Repo, Spalten nur für vorkommende Apps, Namen
   await withModules("de", async server => {
     const { buildMatrix } = await server.ssrLoadModule("/src/matrix.ts");
     const m = buildMatrix(sessions, projects, null);
-    assert.deepEqual(m.apps, ["claude", "codex", "cursor", "antigravity"]);
+    assert.deepEqual(m.apps, ["claude", "codex", "cursor"]);
     assert.equal(m.rows.length, 14);
     assert.deepEqual(m.rows.map(r => r.name), m.rows.map(r => r.name).sort((a, b) => a.localeCompare(b)));
     assert.deepEqual(m.withoutChat.map(p => p.name), ["archiv-demo"]);
@@ -41,7 +41,7 @@ test("Matrix-Ableitung: Zeilen je Repo, Spalten nur für vorkommende Apps, Namen
     // PM ohne Hook hebt die Zeile hervor, ein Worker ohne Hook nicht.
     assert.equal(m.rows.find(r => r.name === "shop-api").alert, true);
     assert.equal(m.rows.find(r => r.name === "billing").alert, false);
-    // Ohne Cursor und Antigravity entfallen deren Spalten; beendete Chats zählen nicht.
+    // Ohne Cursor entfällt dessen Spalte; beendete Chats zählen nicht.
     const reduced = sessions.filter(s => s.app === "claude" || s.app === "codex").map(s => s.name === "#9 Import" ? { ...s, connection: "ended" } : s);
     const r = buildMatrix(reduced, projects, null);
     assert.deepEqual(r.apps, ["claude", "codex"]);
@@ -63,7 +63,7 @@ for (const [language, title, labels] of [
       assert.match(html, new RegExp(`<h2[^>]*>${title}</h2>`));
       assert.match(html, /<table class="conn-matrix"/);
       assert.equal((html.match(/<tbody class="matrix-repo/g) ?? []).length, 14, "eine Zeile je Repo");
-      assert.equal((html.match(/<th scope="col"><span class="app-mark/g) ?? []).length, 4, "eine Spalte je vorkommender App");
+      assert.equal((html.match(/<th scope="col"><span class="app-mark/g) ?? []).length, 3, "eine Spalte je vorkommender App");
       // Ein Symbol je Chat, Zustand als Form (data-state) und im Namen, nicht nur als Farbe.
       assert.equal((html.match(/data-chat="/g) ?? []).length, sessions.length);
       for (const state of ["connected", "no-hook", "restart-needed", "stale"]) assert.ok(html.includes(`data-state="${state}"`), state);

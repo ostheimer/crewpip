@@ -115,7 +115,7 @@ for (const name of ["read_inbox", "wait_for_message"]) {
   test(`MCP: Verbindungsabbruch während der Identitätsprüfung lässt Post für ${name} liegen`, { timeout: 5000 }, async (t) => {
     const cwd = `/p/abbruch-${name}`;
     const id = `abbruch-${name}`;
-    daemon.inbox.upsertSession({ id, app: "antigravity", cwd });
+    daemon.inbox.upsertSession({ id, app: "cursor", cwd });
     const message = daemon.inbox.post({ human: "Mensch" }, `session:${id}`, "für den nächsten Abruf");
 
     const searching = Promise.withResolvers<void>();
@@ -126,7 +126,7 @@ for (const name of ["read_inbox", "wait_for_message"]) {
     });
     const closed = new Promise<void>((resolve) => daemon.server.once("request", (_req, res) => res.once("close", resolve)));
     const controller = new AbortController();
-    const request = get(`${base}/mcp/antigravity`, {
+    const request = get(`${base}/mcp/cursor`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { cwd } } }),

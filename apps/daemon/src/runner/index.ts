@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import type { DatabaseSync } from "node:sqlite";
-import { RUN_MODES, type AppKind, type Run, type RunItem, type RunMode, type RunStatus } from "@crewpip/shared";
+import { RUN_MODES, appKindOf, type AppKind, type Run, type RunItem, type RunMode, type RunStatus } from "@crewpip/shared";
 import type { Board } from "../board.js";
 import { RUNNER_APPS, type RunnerApp } from "./apps.js";
 import * as git from "../git.js";
@@ -97,7 +97,7 @@ export class Runner extends EventEmitter<RunnerEvents> {
       startedBy: starter ? { id: starter.id, label: this.labelOf(starter.id) } : null,
       taskTitle: task?.title ?? null,
       projectId: r.project_id,
-      app: r.app,
+      app: appKindOf(r.app),
       cwd: r.cwd,
       prompt: r.prompt,
       mode: r.mode,

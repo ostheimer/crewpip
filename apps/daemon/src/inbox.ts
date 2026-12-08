@@ -19,14 +19,15 @@ import {
   type RoleConflict,
   type Target,
   APP_LABELS,
+  appKindOf,
   ROLE_ADMIN_PROJECT,
   SAME_APP_ROUTES,
   roleFromName,
   formatTarget,
   parseTarget,
+  retiredTargetHint,
   sessionLabel,
 } from "@crewpip/shared";
-import type { ArchiveState } from "./registry/antigravity.js";
 import type { RegistryEntry } from "./registry/claude.js";
 import type { Proc } from "./peer.js";
 import type { Board } from "./board.js";
@@ -226,6 +227,18 @@ function sameAppRefusal(app: AppKind, to: string): string | null {
   );
 }
 
+/**
+ * Gespeichertes Ziel lesen. Post an eine inzwischen entfernte App (#65) lässt sich nicht mehr
+ * als Ziel auflösen; sie bleibt als Historie lesbar, mit dem Ziel als Text und ohne Empfänger.
+ */
+function storedTarget(raw: string): Target {
+  try {
+    return parseTarget(raw);
+  } catch {
+    return { kind: "human", name: raw };
+  }
+}
+
 function timeLabel(iso: string): string {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -266,7 +279,6 @@ export class Inbox extends EventEmitter<InboxEvents> {
   constructor(
     private readonly db: DatabaseSync,
     private readonly board: Board,
-    private readonly antigravityArchives?: ReadonlyMap<string, ArchiveState>,
   ) {
     super();
   }
@@ -277,20 +289,12 @@ export class Inbox extends EventEmitter<InboxEvents> {
     return this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as SessionRow | undefined;
   }
 
-  private connectionState(r: SessionRow): ConnectionState {
-    let connection = connectionOf(r, undefined, this.activityWithoutHook(r.id));
-    if (!r.ended_at && this.antigravityArchives && r.app === "antigravity" && chainOf(r).some(p => p.comm === "Antigravity")) {
-      const state = this.antigravityArchives.get(r.id) ?? "unconfirmed";
-      if (state === "archived" || (state === "unconfirmed" && connection === "connected")) connection = state;
-    }
-    return connection;
-  }
-
   private toSession(r: SessionRow): Session {
-    const connection = this.connectionState(r);
+    const connection = connectionOf(r, undefined, this.activityWithoutHook(r.id));
     return {
       id: r.id,
-      app: r.app,
+      // Sitzungen entfernter Apps bleiben als Historie und erscheinen als "other" (#65).
+      app: appKindOf(r.app),
       projectId: r.project_id ?? "",
       project: r.project,
       worktree: r.worktree,
@@ -502,7 +506,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
     const rows = this.db.prepare("SELECT * FROM role_changes ORDER BY id DESC LIMIT ?").all(limit) as unknown as {
       id: number; role: SessionRole; project_id: string | null; app: AppKind | null; from_session: string | null; to_session: string | null; actor: string; created_at: string;
     }[];
-    return rows.map((r) => ({ id: r.id, role: r.role, projectId: r.project_id, app: r.app, fromSession: r.from_session, toSession: r.to_session, actor: r.actor, at: r.created_at }));
+    return rows.map((r) => ({ id: r.id, role: r.role, projectId: r.project_id, app: r.app ? appKindOf(r.app) : null, fromSession: r.from_session, toSession: r.to_session, actor: r.actor, at: r.created_at }));
   }
 
   /** Wirksamer Anzeigename: der native Titel der App, sonst der gespeicherte Name (#24). */
@@ -720,9 +724,9 @@ export class Inbox extends EventEmitter<InboxEvents> {
     const display = r.from_kind === "session" ? this.board.displayForId(r.from_id) : undefined;
     const from: Party =
       r.from_kind === "session"
-        ? { kind: "session", id: r.from_id, app: r.from_app ?? "other", project: r.from_project ?? "", projectId: display?.projectId, worktree: r.from_worktree, name: display?.name ?? r.from_name, label: display?.label ?? sessionLabel(r.from_app ?? "other", r.from_project ?? "", r.from_name, r.from_worktree), role: roleFromName(r.from_name) }
+        ? { kind: "session", id: r.from_id, app: appKindOf(r.from_app), project: r.from_project ?? "", projectId: display?.projectId, worktree: r.from_worktree, name: display?.name ?? r.from_name, label: display?.label ?? sessionLabel(r.from_app ?? "other", r.from_project ?? "", r.from_name, r.from_worktree), role: roleFromName(r.from_name) }
         : { kind: "human", name: r.from_name, label: r.from_name };
-    const to = parseTarget(r.to_target);
+    const to = storedTarget(r.to_target);
     const deliveries = (
       this.db.prepare("SELECT d.session_id, d.method, d.at, s.app, s.project, s.project_id, s.worktree, s.name, s.name_source FROM deliveries d JOIN sessions s ON s.id = d.session_id WHERE d.message_id = ? ORDER BY d.at").all(r.id) as unknown as {
         session_id: string; method: DeliveryMethod; at: string; app: AppKind; project: string; project_id: string; worktree: string | null; name: string; name_source: string;
@@ -747,7 +751,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
 
   /** Aktive Sessions, die eine Nachricht laut Ziel bekommen sollen. */
   private targetSessions(m: MessageRow): SessionRow[] {
-    const t = parseTarget(m.to_target);
+    const t = storedTarget(m.to_target);
     const notSelf = (rows: SessionRow[]) => rows.filter((s) => !(m.from_kind === "session" && s.id === m.from_id));
     switch (t.kind) {
       case "session":
@@ -785,11 +789,13 @@ export class Inbox extends EventEmitter<InboxEvents> {
   post(from: { sessionId: string } | { human: string }, toRaw: string, text: string, opts: { internal?: boolean } = {}): PostedMessage {
     const body = text.trim();
     if (!body) throw new Error("Leere Nachricht");
+    const retired = retiredTargetHint(toRaw);
+    if (retired) throw new Error(`Abgelehnt: ${retired}`);
     let to = parseTarget(toRaw);
     // Beim Lesen gilt ein unbekannter Zusatz nach "@" als Teil des Projektnamens (Altpost von vor
     // #53); beim Ablegen ist er ein Tippfehler in der App.
     if (to.kind === "pm" && !to.app && to.project.includes("@")) {
-      throw new Error(`Unbekannte App in "${toRaw}" (erlaubt: @claude, @cursor, @codex, @antigravity; Projektnamen mit @ zusätzlich mit App, etwa pm:foo@bar@codex)`);
+      throw new Error(`Unbekannte App in "${toRaw}" (erlaubt: @claude, @cursor, @codex; Projektnamen mit @ zusätzlich mit App, etwa pm:foo@bar@codex)`);
     }
     if (to.kind === "session" && !this.sessionRow(to.id)) throw new Error(`Unbekannte Session: ${to.id}`);
     if (to.kind === "human" && !HUMAN_NAME.test(to.name)) throw new Error(`Ungültiger Name: "${to.name}"`);
@@ -798,7 +804,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
       // Ohne Absender oder ohne bekannte App (app "other") lässt sich die App nicht ableiten.
       if (!sender || sender.app === "other") {
         const example = to.kind === "pm" ? `pm:${to.project}@codex` : "director@codex";
-        throw new Error(`Bitte die App angeben: PM und Director gibt es je App, etwa ${example} (@claude, @cursor, @codex, @antigravity).`);
+        throw new Error(`Bitte die App angeben: PM und Director gibt es je App, etwa ${example} (@claude, @cursor, @codex).`);
       }
       to = { ...to, app: sender.app };
     }
@@ -944,7 +950,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
       .all(since) as unknown as { from_kind: "session" | "human"; from_id: string; session_id: string; n: number; last_at: string }[];
     const end = (id: string): FlowSession | null => {
       const r = this.sessionRow(id);
-      return r ? { id: r.id, app: r.app, projectId: r.project_id ?? "", project: r.project, ...this.board.sessionDisplay(r) } : null;
+      return r ? { id: r.id, app: appKindOf(r.app), projectId: r.project_id ?? "", project: r.project, ...this.board.sessionDisplay(r) } : null;
     };
     const flows: MessageFlow[] = [];
     for (const r of rows) {

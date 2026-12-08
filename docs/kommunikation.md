@@ -27,11 +27,9 @@ Nachrichten austauschen, zeigen die Übersicht im Board und die Zustellnachweise
   legt er Post ab, mit `read_inbox` holt er sie selbst ab, mit `wait_for_message` wartet er auf
   neue Post, mit `list_sessions` sieht er die Adressen der anderen Chats
   (`apps/daemon/src/mcp.ts`).
-- **Hooks.** Die App startet bei Sitzungsstart, Prompt (nicht bei Cursor; bei Antigravity vor jedem
-  Modellaufruf), Turn-Ende und Sitzungsende (nicht bei Antigravity) das Skript
+- **Hooks.** Die App startet bei Sitzungsstart, Prompt (nicht bei Cursor), Turn-Ende und Sitzungsende das Skript
   `apps/hook/crewpip-hook.mjs`. Es meldet den Chat an (`/hooks/<app>/<ereignis>` in
-  `apps/daemon/src/http.ts`) und bringt wartende Post in den Chat. Bei Antigravity meldet der Hook, dass Post wartet.
-  Der Chat holt sie mit `read_inbox` oder `wait_for_message` ab. Erst dann entsteht der Zustellbeleg.
+  `apps/daemon/src/http.ts`) und bringt wartende Post in den Chat.
 
 ## Zustellwege
 
@@ -39,14 +37,14 @@ Post kommt nur an, wenn im Empfänger-Chat etwas passiert oder er selbst nachsie
 eine App bekommt, steht in `apps/daemon/src/setup.ts`, wie die Post in den Chat kommt, in
 `formatOutput` (`apps/hook/crewpip-hook.mjs`).
 
-| Weg | Claude Code | Codex | Cursor | Antigravity |
-|---|---|---|---|---|
-| Hinterlassen | `post_message` | `post_message` | `post_message` | `post_message` |
-| Beim Sitzungsstart | SessionStart-Hook | SessionStart-Hook | sessionStart-Hook | Abholhinweis beim Sitzungsstart |
-| Beim nächsten Prompt | UserPromptSubmit-Hook | UserPromptSubmit-Hook | nein, nur beim Sitzungsstart | Abholhinweis über PreInvocation |
-| Am Turn-Ende | Stop-Hook, der Chat arbeitet mit der Post weiter | Stop-Hook, der Chat arbeitet mit der Post weiter | stop-Hook mit `followup_message` | Stop-Hook mit `continue` erinnert an die Abholung |
-| Selbst abholen | `read_inbox` | `read_inbox` | `read_inbox` | `read_inbox` |
-| Aktiv warten | `wait_for_message`, bis 50 s je Aufruf | ebenso | ebenso | ebenso |
+| Weg | Claude Code | Codex | Cursor |
+|---|---|---|---|
+| Hinterlassen | `post_message` | `post_message` | `post_message` |
+| Beim Sitzungsstart | SessionStart-Hook | SessionStart-Hook | sessionStart-Hook |
+| Beim nächsten Prompt | UserPromptSubmit-Hook | UserPromptSubmit-Hook | nein, nur beim Sitzungsstart |
+| Am Turn-Ende | Stop-Hook, der Chat arbeitet mit der Post weiter | Stop-Hook, der Chat arbeitet mit der Post weiter | stop-Hook mit `followup_message` |
+| Selbst abholen | `read_inbox` | `read_inbox` | `read_inbox` |
+| Aktiv warten | `wait_for_message`, bis 50 s je Aufruf | ebenso | ebenso |
 
 Die Wartezeit von `wait_for_message` begrenzt `CREWPIP_MAX_WAIT_SECONDS` (Standard 50 s, ohne
 Angabe 25 s). Jede Abholung wird als Zustellung mit Weg und Zeit gespeichert; das Board zeigt sie
@@ -65,9 +63,12 @@ Der Absender bekommt seine eigene Nachricht nie. Die Auflösung steht in `target
 | `director@<app>` | der Director dieser App, ebenfalls bei der Abholung aufgelöst. |
 | `pm:<projekt>`, `director` | ohne App: der Inhaber in der App des absendenden Chats. Ein Mensch (Board, HTTP) muss die App nennen. |
 | `project:<name>` | alle Chats eines Repos. |
-| `app:<claude\|codex\|cursor\|antigravity>` | alle Chats einer App, die beim Absenden schon liefen. |
+| `app:<claude\|codex\|cursor>` | alle Chats einer App, die beim Absenden schon liefen. |
 | `all` | alle Chats, die beim Absenden schon liefen. |
 | `human:<name>` | ein Mensch. Die Nachricht bleibt im Board. |
+
+Antigravity ist seit #65 nicht mehr angebunden; Post an `app:antigravity`, `pm:<projekt>@antigravity`
+oder `director@antigravity` lehnt CrewPip ab.
 
 PM und Director gibt es je App; Einzelheiten in [rollen.md](rollen.md).
 
@@ -87,7 +88,6 @@ Chat seinen eigenen Subagenten:
 |---|---|---|---|
 | Claude Code | ja: `ListAgents` und `SendMessage` zwischen laufenden Sessions auf demselben Rechner, ohne Freischaltung; eine laufende Session, die gerade auf Eingabe wartet, startet beim Empfang einen Turn | [Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging) | lehnt ab, wenn der Empfänger läuft (#56) |
 | Codex | nein: dokumentiert sind nur Subagenten des eigenen Threads; fremde Threads erreicht nur ein externer Client über den App Server | [Subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents), [App Server](https://developers.openai.com/codex/app-server) | stellt zu |
-| Antigravity | nicht belegt: Subagenten und „peer agents whose ID is known“; ob das unabhängige Gespräche im Agent Manager einschließt, lässt die Doku offen | [Subagents](https://antigravity.google/docs/subagents) | stellt zu |
 | Cursor | nein: nur Subagenten und selbst gestartete Cloud-Agents | [Subagents](https://cursor.com/docs/subagents) | stellt zu |
 
 Folgen im Einzelnen:
@@ -134,7 +134,7 @@ CrewPip“.
 - Bei `pm:…@claude` und `director@claude` zählt der Inhaber der Rolle. Ist die Rolle unbesetzt,
   wartet die Post wie jede Rollen-Post, bis jemand die Rolle übernimmt.
 
-Sobald Codex oder Antigravity einen dokumentierten Weg zwischen unabhängigen Chats anbieten,
+Sobald Codex oder Cursor einen dokumentierten Weg zwischen unabhängigen Chats anbieten,
 kommt ein Eintrag in `SAME_APP_ROUTES` dazu.
 
 ## Zustände
@@ -147,8 +147,6 @@ genaue Regel steht in [verbindung.md](verbindung.md).
 | Post kommt an | Mit CrewPip verbunden: Der Hook hat sich gemeldet und das Programm läuft. Post kommt beim nächsten Turn an, auch wenn der Chat gerade ruht. |
 | Ohne Hook | CrewPip kennt den Chat, aber sein Hook hat sich noch nie gemeldet. Ob Post von selbst ankommt, ist offen; sicher abholen kann der Chat sie mit `read_inbox` oder `wait_for_message`. |
 | Neustart nötig | Der Chat läuft und hatte seit seinem Start mindestens einen Turn, aber von ihm kam nie ein Hook. Er hat die CrewPip-Hooks nicht geladen, meist weil er schon lief, als sie eingerichtet wurden. Erst ein Neustart des Chats verbindet ihn. |
-| Unbestätigt | Der gemeinsame App-Prozess läuft, der Archivstatus des Gesprächs ist derzeit nicht prüfbar. |
-| Archiviert | Die Antigravity-App führt das Gespräch im lokalen Archiv. Ausstehende Post wartet auf den nächsten Kontakt. |
 | Veraltet | Das Programm des Chats läuft nicht mehr. Der Eintrag ist liegen geblieben. |
 | Beendet | Ausgetragen. Erscheint nicht mehr als Chat in der Übersicht; seine Nachrichtenwege der letzten 24 Stunden bleiben mit dem Vermerk „beendet“ in der Liste. |
 
@@ -156,8 +154,7 @@ genaue Regel steht in [verbindung.md](verbindung.md).
 
 1. Im CrewPip-Ordner `pnpm snippets --write` ausführen.
 2. Die Hook-Einträge für die App aus `config/generated/` übernehmen. Bei Codex danach `/hooks`
-   ausführen und die vier CrewPip-Hooks freigeben. Bei Antigravity gehören sie in
-   `~/.gemini/config/hooks.json`, die MCP-Verbindung in `~/.gemini/config/mcp_config.json`.
+   ausführen und die vier CrewPip-Hooks freigeben.
 3. Den Chat neu starten und einen Prompt eingeben (Cursor: einen neuen Chat beginnen). Danach
    steht er auf „Post kommt an“. Dasselbe gilt für „Neustart nötig“: Claude Code liest Hooks
    beim Start eines Chats.
@@ -169,9 +166,9 @@ Sitzungs-ID), steht je Aufruf in `~/.crewpip/hook-errors.log`, ohne Inhalte und 
 
 Unter „Chats an CrewPip“ zeigt das Board je Repo einen Stern: CrewPip in der Mitte, jeder Chat
 als Speiche (durchgezogen = Post kommt an, gestrichelt = ohne Hook oder veraltet). Die Form
-steht für die App (Kreis Claude, Quadrat Codex, Dreieck Cursor, Sechseck Antigravity), dazu
-immer der Name. Eigene, neutrale Symbole; Logos von Anthropic, OpenAI, Anysphere und Google
-werden nicht verwendet.
+steht für die App (Kreis Claude, Quadrat Codex, Dreieck Cursor), dazu
+immer der Name. Eigene, neutrale Symbole; Logos von Anthropic, OpenAI und Anysphere werden
+nicht verwendet.
 
 Bögen zwischen zwei Chats und die Liste „Nachrichtenwege der letzten 24 Stunden“ zeigen, wer
 tatsächlich Post ausgetauscht hat: Absender, Empfänger, Anzahl und letzter Zeitpunkt, nie den
@@ -192,12 +189,6 @@ den Chat, der sie abgeholt hat. Nicht abgeholte Post erscheint nicht.
   `codex`-Prozess. Arbeiten zwei im selben Ordner, unterscheidet CrewPip sie über einen
   Sitzungsschlüssel, den nur der Hook des jeweiligen Threads erfährt. Ein Thread, der ohne
   Sitzungsende verschwindet, gilt als verbunden, solange die App läuft.
-- **Antigravity: ein Prozess, kein Sitzungsende.** Alle Gespräche der Antigravity-App laufen
-  über einen `language_server`-Prozess, und die Hooks aus `~/.gemini/config/hooks.json` gelten
-  für App, IDE und CLI gemeinsam. Antigravity hat kein UserPromptSubmit: Der PreInvocation-Hook
-  feuert vor jedem Modellaufruf, auch mitten im Turn. Ein ausbleibender Hinweis lässt die Post zur Abholung bereitliegen. Die Schleifensperre hebt nur ein neuer menschlicher Prompt auf,
-  nicht der erneute Modellaufruf nach einer Fortsetzung. Die App meldet kein Sitzungsende. CrewPip zeigt Gespräche, die ihr lokaler Index als archiviert ausweist, als „Archiviert“. Arbeiten zwei Gespräche im selben Ordner, trennt
-  sie der Sitzungsschlüssel.
 - **Nur dieser Mac.** Jeder Rechner hat sein eigenes Board. Chats auf zwei Rechnern erreichen
   einander nicht.
 - **Ohne Dienst keine Post.** Läuft der Dienst nicht, beendet sich der Hook still mit Exit 0.

@@ -56,7 +56,7 @@ export function renderMessages(msgs: Message[], app?: AppKind): string {
     : body;
 }
 
-const CONNECTION_WORDS: Record<Session["connection"], string> = { connected: "verbunden", "no-hook": "ohne-hook", "restart-needed": "neustart-noetig", stale: "veraltet", archived: "archiviert", unconfirmed: "unbestaetigt", ended: "beendet" };
+const CONNECTION_WORDS: Record<Session["connection"], string> = { connected: "verbunden", "no-hook": "ohne-hook", "restart-needed": "neustart-noetig", stale: "veraltet", ended: "beendet" };
 
 function renderSessions(all: Session[], self: Session | null): string {
   const byProject = new Map<string, Session[]>();
@@ -81,7 +81,7 @@ function renderSessions(all: Session[], self: Session | null): string {
   }
   lines.push(
     "",
-    "Weitere Ziele: all, app:claude, app:cursor, app:codex, app:antigravity, human:<name>.",
+    "Weitere Ziele: all, app:claude, app:cursor, app:codex, human:<name>.",
     "PM und Director gibt es je App: pm:<projekt>@<app> und director@<app>. Ohne @<app> meinen",
     "pm:<projekt> und director die eigene App. Rollenziele folgen der Rolle, nicht der Sitzung: Sie",
     "erreichen auch den, der die Rolle erst später übernimmt, und überstehen einen Neustart.",
@@ -166,7 +166,7 @@ export function createMcpServer(
       description:
         "Hinterlässt eine Nachricht für andere Sessions oder Menschen. Ziel (to): " +
         '"session:<id>" (eine bestimmte Session, ids über list_sessions), "project:<name>" (alle Sessions eines Projekts), ' +
-        '"app:claude|cursor|codex|antigravity", "pm:<projekt>@<app>" (wer dort gerade PM in dieser App ist), ' +
+        '"app:claude|cursor|codex", "pm:<projekt>@<app>" (wer dort gerade PM in dieser App ist), ' +
         '"director@<app>", "all", oder "human:<name>". PM und Director gibt es je App; ohne @<app> ist die eigene App gemeint. ' +
         "CrewPip vermittelt nur zwischen Apps: Post an einen laufenden Chat derselben App wird abgelehnt, wenn die App einen eigenen Weg hat " +
         "(Claude Code: ListAgents und SendMessage). Ruht der Empfänger oder ist die Rolle unbesetzt, stellt CrewPip zu, und die Post " +

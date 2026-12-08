@@ -4,6 +4,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   APP_LABELS,
+  appKindOf,
   type AppKind,
   type Project,
   type Task,
@@ -138,7 +139,7 @@ export class Board extends EventEmitter<BoardEvents> {
     const root = this.names && s.project_id
       ? this.db.prepare("SELECT root FROM projects WHERE id = ?").get(s.project_id)?.root : undefined;
     if (typeof root === "string") {
-      if (native && this.standalone(root)) return { name, label: `${APP_LABELS[s.app]} · ${name}` };
+      if (native && this.standalone(root)) return { name, label: `${APP_LABELS[appKindOf(s.app)]} · ${name}` };
       return { name, label: sessionLabel(s.app, this.names?.projects.get(root) ?? s.project, name, s.worktree) };
     }
     return { name, label: sessionLabel(s.app, s.project, name, s.worktree) };

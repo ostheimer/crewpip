@@ -28,7 +28,7 @@ nur, was ein Agent im Alltag wissen muss.
 - **CrewPip nur zwischen Apps.** Post an einen laufenden Chat derselben App lehnt CrewPip ab, wenn
   die App einen eigenen Weg hat. Claude-Chats schreiben einander mit `ListAgents` und `SendMessage`;
   ruht der Claude-Empfänger, stellt CrewPip zu, und die Post wartet bis zu seiner nächsten Eingabe;
-  einen Codex-PM erreicht ein Claude-Chat mit `pm:<projekt>@codex`. Codex, Cursor und Antigravity
+  einen Codex-PM erreicht ein Claude-Chat mit `pm:<projekt>@codex`. Codex und Cursor
   haben keinen dokumentierten eigenen Weg und nutzen CrewPip auch untereinander
   (`docs/kommunikation.md`).
 - **„Gesendet“ heißt nicht „gelesen“.** Post kommt beim Empfänger erst an seiner nächsten
