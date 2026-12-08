@@ -25,6 +25,7 @@ import {
   roleFromName,
   formatTarget,
   parseTarget,
+  retiredTargetHint,
   sessionLabel,
 } from "@crewpip/shared";
 import type { RegistryEntry } from "./registry/claude.js";
@@ -224,6 +225,18 @@ function sameAppRefusal(app: AppKind, to: string): string | null {
     `Abgelehnt: ${to} liegt in ${APP_LABELS[app]} wie du selbst. CrewPip vermittelt nur zwischen Apps. ${route} ` +
     `Für einen PM oder Director in einer anderen App die App anhängen, etwa pm:<projekt>@codex oder director@codex (${others}).`
   );
+}
+
+/**
+ * Gespeichertes Ziel lesen. Post an eine inzwischen entfernte App (#65) lässt sich nicht mehr
+ * als Ziel auflösen; sie bleibt als Historie lesbar, mit dem Ziel als Text und ohne Empfänger.
+ */
+function storedTarget(raw: string): Target {
+  try {
+    return parseTarget(raw);
+  } catch {
+    return { kind: "human", name: raw };
+  }
 }
 
 function timeLabel(iso: string): string {
@@ -713,7 +726,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
       r.from_kind === "session"
         ? { kind: "session", id: r.from_id, app: appKindOf(r.from_app), project: r.from_project ?? "", projectId: display?.projectId, worktree: r.from_worktree, name: display?.name ?? r.from_name, label: display?.label ?? sessionLabel(r.from_app ?? "other", r.from_project ?? "", r.from_name, r.from_worktree), role: roleFromName(r.from_name) }
         : { kind: "human", name: r.from_name, label: r.from_name };
-    const to = parseTarget(r.to_target);
+    const to = storedTarget(r.to_target);
     const deliveries = (
       this.db.prepare("SELECT d.session_id, d.method, d.at, s.app, s.project, s.project_id, s.worktree, s.name, s.name_source FROM deliveries d JOIN sessions s ON s.id = d.session_id WHERE d.message_id = ? ORDER BY d.at").all(r.id) as unknown as {
         session_id: string; method: DeliveryMethod; at: string; app: AppKind; project: string; project_id: string; worktree: string | null; name: string; name_source: string;
@@ -738,7 +751,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
 
   /** Aktive Sessions, die eine Nachricht laut Ziel bekommen sollen. */
   private targetSessions(m: MessageRow): SessionRow[] {
-    const t = parseTarget(m.to_target);
+    const t = storedTarget(m.to_target);
     const notSelf = (rows: SessionRow[]) => rows.filter((s) => !(m.from_kind === "session" && s.id === m.from_id));
     switch (t.kind) {
       case "session":
@@ -776,6 +789,8 @@ export class Inbox extends EventEmitter<InboxEvents> {
   post(from: { sessionId: string } | { human: string }, toRaw: string, text: string, opts: { internal?: boolean } = {}): PostedMessage {
     const body = text.trim();
     if (!body) throw new Error("Leere Nachricht");
+    const retired = retiredTargetHint(toRaw);
+    if (retired) throw new Error(`Abgelehnt: ${retired}`);
     let to = parseTarget(toRaw);
     // Beim Lesen gilt ein unbekannter Zusatz nach "@" als Teil des Projektnamens (Altpost von vor
     // #53); beim Ablegen ist er ein Tippfehler in der App.

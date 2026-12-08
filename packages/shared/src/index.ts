@@ -23,9 +23,14 @@ export function appKindOf(raw: unknown): AppKind {
   return typeof raw === "string" && raw in APP_LABELS ? (raw as AppKind) : "other";
 }
 
-function refuseRetired(app: string): void {
-  const hint = RETIRED_APPS[app];
-  if (hint) throw new Error(`Abgelehnt: ${hint}`);
+/**
+ * Hinweis, wenn ein Ziel eine entfernte App meint (app:<app>, pm:<projekt>@<app>,
+ * director@<app>); sonst null. Gilt nur beim Ablegen: Gespeicherte Post von früher bleibt lesbar.
+ */
+export function retiredTargetHint(raw: string): string | null {
+  const s = raw.trim().toLowerCase();
+  const app = /^app:\s*(.+)$/.exec(s)?.[1] ?? (/^(?:pm:|director\s*@)/.test(s) ? /@\s*([^@]+)$/.exec(s)?.[1] : undefined);
+  return app ? RETIRED_APPS[app.trim()] ?? null : null;
 }
 
 export const HOOK_EVENTS = ["session-start", "prompt", "stop", "session-end", "turn-complete"] as const;
@@ -378,7 +383,6 @@ function splitApp(rest: string, raw: string, lenient = false): { rest: string; a
   const i = rest.lastIndexOf("@");
   if (i < 0) return { rest };
   const app = rest.slice(i + 1).trim().toLowerCase();
-  refuseRetired(app);
   if (!(app in APP_LABELS) || app === "other") {
     if (lenient) return { rest };
     throw new Error(`Unbekannte App in "${raw}" (erlaubt: @claude, @cursor, @codex)`);
@@ -407,7 +411,6 @@ export function parseTarget(raw: string): Target {
     case "project":
       return { kind: "project", name: rest };
     case "app":
-      refuseRetired(rest.toLowerCase());
       if (!(rest in APP_LABELS)) throw new Error(`Unbekannte App: "${rest}"`);
       return { kind: "app", app: rest as AppKind };
     case "pm": {
