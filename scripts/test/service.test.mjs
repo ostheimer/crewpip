@@ -249,7 +249,8 @@ for (const { action, upgrade, managed, systemNode, sameCheckout, nodeFlags = [] 
         `
 const http = require("node:http");
 import(${JSON.stringify(runner)}).then(({ claudeApp }) => {
-  const report = { entry: __filename, cwd: process.cwd(), args: process.argv.slice(2), nodeFlags: process.execArgv, node: process.execPath, cli: claudeApp.bin(), setting: process.env.APP_SETTING, path: process.env.PATH };
+  // ok wie beim echten Dienst: restart und install verlangen einen gesunden Bericht (#68).
+  const report = { ok: true, entry: __filename, cwd: process.cwd(), args: process.argv.slice(2), nodeFlags: process.execArgv, node: process.execPath, cli: claudeApp.bin(), setting: process.env.APP_SETTING, path: process.env.PATH };
   http.createServer((req, res) => {
     res.writeHead(req.headers["x-crewpip-token"] === "fixture-only" ? 200 : 401, { "content-type": "application/json" });
     res.end(JSON.stringify(report));
@@ -356,6 +357,7 @@ pid.write_text(str(child.pid))
       "Der Runner findet die zugesagte CLI nicht",
     );
     assert.deepEqual(report, {
+      ok: true,
       entry: path.join(checkout, daemon),
       cwd: checkout,
       args,
@@ -433,11 +435,22 @@ async function launchdSandbox(t) {
   // Nach install liest restart die Umgebung aus der Plist; das Token kommt dann aus der Datei.
   fs.mkdirSync(path.join(home, ".crewpip"), { mode: 0o700 });
   fs.writeFileSync(path.join(home, ".crewpip/token"), "fixture-only\n");
-  // Health antwortet nur, solange launchd den Dienst als laufend führt.
+  // Health antwortet nur, solange launchd den Dienst als laufend führt; sonst ist der Port wie
+  // bei einem beendeten Dienst zu. Liegt "stuck" bereit, meldet er sich gestört wie im Hänger (#68).
   const server = http.createServer((req, res) => {
-    const ok = fs.existsSync(path.join(state, "loaded")) && req.headers["x-crewpip-token"] === "fixture-only";
-    res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
-    res.end(JSON.stringify({ ok, version: "fixture" }));
+    if (!fs.existsSync(path.join(state, "loaded"))) {
+      req.socket.destroy();
+      return;
+    }
+    if (req.headers["x-crewpip-token"] !== "fixture-only") {
+      res.writeHead(401, { "content-type": "application/json" }).end("{}");
+      return;
+    }
+    const stuck = fs.existsSync(path.join(state, "stuck"));
+    res.writeHead(stuck ? 503 : 200, { "content-type": "application/json" });
+    res.end(JSON.stringify(stuck
+      ? { ok: false, version: "fixture", checks: { database: { ok: true, ms: 0 }, files: { ok: false, ms: 500, error: "Dateizugriff kam nach 500 ms nicht zurück" } } }
+      : { ok: true, version: "fixture" }));
   });
   t.after(() => server.close());
   server.listen(0, "127.0.0.1");
@@ -486,4 +499,18 @@ test("restart meldet dauerhaften Fehler 5 deutlich, statt den Dienst still gesto
   assert.match(failure.stderr, /Bootstrap failed: 5/);
   assert.match(failure.stderr, /nicht geladen/);
   assert.ok(calls() > 1, "bootstrap muss begrenzt wiederholt worden sein");
+});
+
+test("status meldet einen gestörten Dienst mit Grund und Exit 1 statt „keine Antwort“ (#68)", async (t) => {
+  const { state, service } = await launchdSandbox(t);
+  const healthy = await service("status");
+  assert.match(healthy.stdout, /health: {2}ok, Version fixture/);
+  fs.writeFileSync(path.join(state, "stuck"), "");
+  const failure = await service("status").then(
+    () => null,
+    (error) => error,
+  );
+  assert.ok(failure, "status muss bei gestörtem Dienst mit Fehler enden");
+  assert.equal(failure.code, 1);
+  assert.match(failure.stdout, /health: {2}gestört \(files: Dateizugriff kam nach 500 ms nicht zurück\)/);
 });

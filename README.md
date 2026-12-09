@@ -61,7 +61,7 @@ You can create a task, assign it, and check its result on the board. A task can 
 
 | Command | Purpose |
 |---|---|
-| `pnpm service:status` | Check the macOS service and the daemon's health. |
+| `pnpm service:status` | Check the macOS service and the daemon's health: database access and file access. If file access stops returning, the daemon exits and launchd restarts it. |
 | `pnpm service:restart` | Rebuild and restart the service. |
 | `pnpm service:uninstall` | Stop the service and remove its login configuration. |
 | `pnpm db:status` | List applied and pending database migrations. |

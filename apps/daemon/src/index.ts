@@ -11,6 +11,7 @@ import { NativeNames } from "./registry/native-names.js";
 import type { AppKind } from "@crewpip/shared";
 import { ClaudeRegistryWatcher, registryDir } from "./registry/claude.js";
 import { loadOrCreateToken, tokenPath } from "./auth.js";
+import { checkFiles, startWatchdog } from "./health.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDist = path.resolve(here, "../../web/dist");
@@ -25,8 +26,11 @@ const runner = new Runner(db, board, {
 });
 const authDisabled = process.env.CREWPIP_AUTH === "off";
 const token = authDisabled ? "" : loadOrCreateToken();
+// Ziel der Dateiprüfungen (#68): das Datenverzeichnis, das es immer gibt, anders als web/dist.
+const dataDir = path.dirname(config.dbPath);
 const daemon = createDaemon(inbox, board, runner, {
   webDist,
+  healthPath: dataDir,
   schemaVersion: schemaVersion(db),
   token,
   authDisabled,
@@ -62,6 +66,23 @@ registry.start();
 const nameTimer = setInterval(() => void refreshNames(), 30_000);
 nameTimer.unref();
 
+// Kommen Dateizugriffe nicht mehr zurück, hilft nur ein Neustart (#68). Der Prozess beendet sich,
+// launchd (KeepAlive) startet ihn neu. Zwei Fehlschläge mit je 10 s Frist schließen eine kurze
+// Lastspitze aus; ohne Wächter dauerte der Zustand am 08.12.2026 Stunden.
+const watchdog = startWatchdog({
+  check: () => checkFiles(dataDir, 10_000),
+  intervalMs: 30_000,
+  failures: 2,
+  log: (l) => console.log(l),
+  // Laufende Läufe bekommen SIGTERM und gehen verloren, wie bei jedem Neustart des Dienstes;
+  // ihr Ende meldet der neue Dienst nicht mehr. Das ist der Preis dafür, dass Post wieder fließt.
+  onStuck: (c) => {
+    console.log(`[wächter] ${new Date().toISOString()} Dateizugriffe hängen (${c.error}); Dienst beendet sich für einen Neustart durch launchd (#68)`);
+    runner.stopAll();
+    process.exit(1);
+  },
+});
+
 daemon.server.listen(config.port, config.host, () => {
   console.log(`crewpip-daemon läuft auf ${baseUrl()}  (DB: ${config.dbPath})`);
   console.log(`  MCP:   ${baseUrl()}/mcp/<app>`);
@@ -74,6 +95,7 @@ daemon.server.listen(config.port, config.host, () => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(nameTimer);
+    watchdog.stop();
     registry.stop();
     runner.stopAll();
     daemon.close().then(() => process.exit(0));
