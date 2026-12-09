@@ -14,7 +14,8 @@
  * CREWPIP_HOOK_DEBUG (Dateipfad: schreibt Eingabe, Anfrage und Antwort dorthin),
  * CREWPIP_HOOK_ERROR_LOG (Standard ~/.crewpip/hook-errors.log: eine Zeile je fehlgeschlagenem
  * Aufruf, ohne Inhalte und ohne Token),
- * CREWPIP_TOKEN oder CREWPIP_TOKEN_FILE (Standard ~/.crewpip/token).
+ * CREWPIP_TOKEN oder CREWPIP_TOKEN_FILE (Standard ~/.crewpip/token),
+ * CREWPIP_HOOK_OFF (1: der Hook meldet nichts an CrewPip, z. B. für automatische Kurzläufe, #69).
  */
 import { appendFileSync, readFileSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -181,7 +182,18 @@ function debug(entry) {
   }
 }
 
+/** #69: Automatische Kurzläufe melden sich mit CREWPIP_HOOK_OFF=1 gar nicht erst an. */
+export function hookOff(env = process.env) {
+  const v = String(env.CREWPIP_HOOK_OFF ?? "").trim().toLowerCase();
+  return v !== "" && v !== "0" && v !== "false" && v !== "no";
+}
+
 async function main() {
+  if (hookOff()) {
+    // Eingabe trotzdem lesen, damit die App beim Schreiben nicht auf eine geschlossene Leitung trifft.
+    readStdinJson();
+    return;
+  }
   if (!APPS.has(app) || !EVENTS.has(event)) {
     // Falsch aufgerufen: still beenden, aber festhalten, damit eine kaputte Einrichtung auffällt.
     logFailure({ app: app ?? null, event: event ?? null, payload: null, error: "unbekannte App oder unbekanntes Ereignis" });
