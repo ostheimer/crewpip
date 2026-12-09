@@ -117,6 +117,7 @@ test("Sitzungen ohne lebenden Prozess werden ausgetragen, Verlauf und wartende P
   inbox.upsertSession({ id: "still-neu", app: "codex", cwd: "/p/b" });
   inbox.upsertSession({ id: "claude-registry", app: "claude", cwd: "/p/c", pid: process.pid });
   const seen = db.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?");
+  seen.run(ago(10 * 60_000), "tot");
   seen.run(ago(STALE_WITHOUT_PROCESS_MS + 60_000), "still-alt");
   seen.run(ago(60_000), "still-neu");
   seen.run(ago(STALE_WITHOUT_PROCESS_MS + 60_000), "lebt");
@@ -134,4 +135,18 @@ test("Sitzungen ohne lebenden Prozess werden ausgetragen, Verlauf und wartende P
   // Meldet sich die Sitzung zurück, ist sie wieder da und bekommt ihre Post.
   inbox.upsertSession({ id: "still-alt", app: "codex", cwd: "/p/b", status: "working" });
   assert.deepEqual(inbox.take("still-alt", "hook-prompt").map((m) => m.text), ["wartet"]);
+});
+
+test("Ein gerade zurückgekehrter Chat mit der Kette seines alten Prozesses bleibt offen", () => {
+  const db = openDb(":memory:");
+  const board = new Board(db);
+  const inbox = new Inbox(db, board);
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid!;
+  // So steht es nach upsertSession im Hook, bevor die neue Kette ermittelt ist oder wenn die
+  // Prozesssuche ins Zeitlimit läuft: offen, eben gesehen, Kette des alten Prozesses.
+  inbox.upsertSession({ id: "zurueck", app: "codex", cwd: "/p/a", status: "working" });
+  inbox.setProcChain("zurueck", [{ pid: dead, comm: "codex" }]);
+  assert.deepEqual(inbox.endStale(), [], "eben noch aktiv: bleibt offen");
+  const later = Date.now() + inboxModule.STALE_DEAD_PROCESS_MS + 60_000;
+  assert.deepEqual(inbox.endStale(later), ["zurueck"], "erst nach der Ruhefrist ausgetragen");
 });

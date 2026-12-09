@@ -158,6 +158,9 @@ export const HOOK_GRACE_MS = 10_000;
  */
 export const STALE_WITHOUT_PROCESS_MS = 24 * 60 * 60 * 1000;
 
+/** Ruhezeit, nach der eine Sitzung mit totem Prozess ausgetragen wird (#69). */
+export const STALE_DEAD_PROCESS_MS = 5 * 60 * 1000;
+
 /**
  * Hat der Prozess seit seinem Start einen Turn beendet, ohne dass ein Hook aus ihm kam?
  * Dann hat er die CrewPip-Hooks nicht geladen. Claude Code liest die Hook-Liste beim Start
@@ -486,12 +489,15 @@ export class Inbox extends EventEmitter<InboxEvents> {
    */
   endStale(now = Date.now()): string[] {
     const cutoff = new Date(now - STALE_WITHOUT_PROCESS_MS).toISOString();
+    // Ein Hook öffnet eine Sitzung, bevor er die Prozesskette des neuen Prozesses ermittelt hat;
+    // bis dahin steht noch der tote Kopf der alten Kette da. Kürzlich aktive Sitzungen bleiben.
+    const quiet = new Date(now - STALE_DEAD_PROCESS_MS).toISOString();
     const rows = this.db
       .prepare("SELECT id, pid, proc_chain, last_seen_at FROM sessions WHERE ended_at IS NULL")
       .all() as unknown as Pick<SessionRow, "id" | "pid" | "proc_chain" | "last_seen_at">[];
     const gone = rows.filter((r) => {
       const pid = r.pid ?? chainOf(r)[0]?.pid ?? null;
-      return pid !== null ? !pidAlive(pid) : r.last_seen_at < cutoff;
+      return pid !== null ? r.last_seen_at < quiet && !pidAlive(pid) : r.last_seen_at < cutoff;
     });
     for (const r of gone) this.endSession(r.id);
     return gone.map((r) => r.id);
