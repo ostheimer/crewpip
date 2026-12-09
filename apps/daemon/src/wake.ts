@@ -111,6 +111,8 @@ export function wakeOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): WakeOp
 }
 
 const HOUR_MS = 60 * 60 * 1000;
+/** Ab dieser Stille gilt ein Chat mit Status "working" als ruhend (siehe wakeOne). */
+export const WORKING_STALE_MS = 30 * 60 * 1000;
 
 export class Waker {
   private readonly enabled: boolean;
@@ -122,10 +124,21 @@ export class Waker {
   /** Ergebnis je Nachricht, bis der Absender es abholt oder es veraltet. */
   private readonly results = new Map<number, Promise<WakeReport[]>>();
   private readonly onMessage = (m: Message, info?: PostInfo) => {
-    const p = this.handle(m, info?.wake !== false);
+    // Läuft synchron in Inbox.post: Ein Fehler beim Wecken darf das Ablegen nie abbrechen und
+    // keine unbehandelte Ablehnung erzeugen, die den Dienst beendet.
+    let p: Promise<WakeReport[]>;
+    try {
+      p = this.handle(m, info?.wake !== false).catch((e: unknown) => {
+        this.log(`[wecken] #${m.id}: ${(e as Error).message}`);
+        return [];
+      });
+    } catch (e) {
+      this.log(`[wecken] #${m.id}: ${(e as Error).message}`);
+      p = Promise.resolve([]);
+    }
     this.results.set(m.id, p);
     // Wer nicht nachfragt (Oberfläche, Läufe), braucht das Ergebnis nicht; der Eintrag verfällt.
-    void p.finally(() => setTimeout(() => this.results.delete(m.id), 60_000).unref());
+    void p.then(() => setTimeout(() => this.results.delete(m.id), 60_000).unref());
   };
   private timer: NodeJS.Timeout | null = null;
 
@@ -161,6 +174,16 @@ export class Waker {
     return p ?? Promise.resolve([]);
   }
 
+  /**
+   * Wie reportFor, aber höchstens waitMs lang: Hängt die CLI, soll post_message nicht bis zu
+   * ihrem Zeitlimit warten. Was dann noch läuft, meldet "laeuft"; der Ausgang steht in wakes.
+   */
+  async reportWithin(messageId: number, waitMs = 3000): Promise<WakeReport[] | "laeuft"> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<"laeuft">((r) => (timer = setTimeout(() => r("laeuft"), waitMs)));
+    return Promise.race([this.reportFor(messageId), late]).finally(() => clearTimeout(timer));
+  }
+
   lastWake(sessionId: string): WakeRow | null {
     return (this.db.prepare("SELECT * FROM wakes WHERE session_id = ? ORDER BY id DESC LIMIT 1").get(sessionId) as WakeRow | undefined) ?? null;
   }
@@ -171,6 +194,8 @@ export class Waker {
    * Meldung abgelaufen, gilt er als vermutlich entladen.
    */
   sweep(now = Date.now()): void {
+    // Alte Einträge braucht niemand mehr; die Obergrenze zählt nur die letzte Stunde.
+    this.db.prepare("DELETE FROM wakes WHERE at < ? AND outcome NOT IN ('pending', 'queued')").run(new Date(now - 30 * 24 * HOUR_MS).toISOString());
     const open = this.db.prepare("SELECT * FROM wakes WHERE outcome IN ('pending', 'queued', 'unconfirmed')").all() as unknown as WakeRow[];
     for (const w of open) this.settle(w, this.inbox.session(w.session_id), now);
   }
@@ -215,9 +240,12 @@ export class Waker {
     const skip = (reason: string): Promise<WakeReport> => Promise.resolve({ ...base, result: "nicht-moeglich", reason });
     if (!wake) return Promise.resolve({ ...base, result: "aus" });
     if (!this.enabled) return skip("Wecken ist abgeschaltet (CREWPIP_CODEX_WAKE=off)");
-    if (s.status === "working") return Promise.resolve({ ...base, result: "arbeitet" });
-
     const now = Date.now();
+    // Ein Turn, der seit WORKING_STALE_MS nichts von sich hören ließ, gilt nicht mehr als laufend:
+    // Endet ein Turn ohne Stop-Hook (Abbruch, Absturz), bliebe der Chat sonst ungeweckt auf
+    // "working" stehen. Ein Hinweis in die Warteschlange eines doch laufenden Turns schadet nicht.
+    if (s.status === "working" && now - Date.parse(s.lastSeenAt) < WORKING_STALE_MS) return Promise.resolve({ ...base, result: "arbeitet" });
+
     const lastRow = this.lastWake(s.id);
     const last = lastRow ? this.settle(lastRow, s, now) : null;
     // Was nach dem letzten Hinweis kam, gilt erst, wenn sich der Chat seither nicht gemeldet hat.
@@ -274,7 +302,8 @@ function clock(iso: string): string {
 }
 
 /** Rückmeldung für post_message, etwa „zugestellt, Chat geweckt“. Leer, wenn niemand zu wecken war. */
-export function describeWake(reports: WakeReport[]): string {
+export function describeWake(reports: WakeReport[] | "laeuft"): string {
+  if (reports === "laeuft") return "Ein ruhender Codex-Empfänger wird gerade geweckt; das Ergebnis steht danach im Dienstprotokoll.";
   return reports
     .map((r) => {
       switch (r.result) {

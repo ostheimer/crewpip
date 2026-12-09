@@ -113,7 +113,8 @@ When a Codex chat is idle, CrewPip nudges it on delivery instead of waiting for 
   counts, because CrewPip ends Codex chats after a day without a hook while they still exist in
   Codex. If a Codex role has no live holder, its most recently seen holder is woken.
 - **Guarding against repeated wake-ups and loops:** never during a turn; the message arrives at the
-  end of the turn. While a hint is pending, no second one is queued, so several messages in a short
+  end of the turn. A turn silent for 30 minutes no longer counts as running, in case it ended
+  without a stop hook. While a hint is pending, no second one is queued, so several messages in a short
   time lead to a single wake-up. At most `CREWPIP_CODEX_WAKE_MAX_PER_HOUR` (default 6) wake-ups per
   chat and hour.
 - **Archived:** `codex queue` reports “is archived”. CrewPip records that and does not retry until

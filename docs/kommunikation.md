@@ -156,7 +156,8 @@ warten. Entscheidung Andreas vom 08.12.2026: CrewPip behalten und ruhende Codex-
   obwohl sie in Codex weiter bestehen. Hat eine Codex-Rolle keinen lebenden Inhaber, wird ihr
   zuletzt gesehener Inhaber geweckt.
 - **Schutz vor Mehrfach- und Schleifenweckungen:** Kein Wecken während eines Turns; die Post kommt
-  dann am Turn-Ende. Steht ein Hinweis noch aus, reiht CrewPip keinen zweiten ein; mehrere
+  dann am Turn-Ende. Ein Turn, von dem 30 Minuten nichts kam, gilt nicht mehr als laufend, falls er
+  ohne Stop-Hook endete. Steht ein Hinweis noch aus, reiht CrewPip keinen zweiten ein; mehrere
   Nachrichten in kurzer Zeit führen so zu einem einzigen Weckvorgang. Höchstens
   `CREWPIP_CODEX_WAKE_MAX_PER_HOUR` (Standard 6) Weckvorgänge je Chat und Stunde.
 - **Archiviert:** `codex queue` meldet „is archived“. CrewPip vermerkt das und versucht es nicht

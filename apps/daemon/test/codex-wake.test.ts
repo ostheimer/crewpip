@@ -12,7 +12,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { Runner } from "../src/runner/index.js";
 import { createDaemon } from "../src/http.js";
 import type { ProcessProbe } from "../src/peer.js";
-import { Waker, WAKE_HINT, describeWake, resolveCodexCli, wakeOptionsFromEnv } from "../src/wake.js";
+import { Waker, WAKE_HINT, WORKING_STALE_MS, describeWake, resolveCodexCli, wakeOptionsFromEnv } from "../src/wake.js";
 
 // Akzeptanztests Issue #66: Post an einen ruhenden Codex-Chat stößt ihn über `codex queue` an.
 // Die Codex-CLI ersetzt ein Stub-Skript, das jeden Aufruf protokolliert und je Thread-ID wie die
@@ -111,6 +111,29 @@ test("#66 kein Wecken mitten in einem Turn", async (t) => {
   const { reports } = await post(inbox, waker, "session:codex-a", "Während der Arbeit");
   assert.equal(stub.calls().length, 0);
   assert.equal(reports[0]!.result, "arbeitet");
+});
+
+test("#66 ein Turn ohne Stop-Hook blockiert das Wecken nicht auf Dauer", async (t) => {
+  const { db, inbox, waker, stub } = setup();
+  t.after(() => waker.stop());
+  inbox.upsertSession({ id: "codex-a", app: "codex", cwd: "/p/kunde", status: "working" });
+  db.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = 'codex-a'").run(new Date(Date.now() - WORKING_STALE_MS - 1000).toISOString());
+  const { reports } = await post(inbox, waker, "session:codex-a", "Hängt der Turn?");
+  assert.equal(reports[0]!.result, "geweckt");
+  assert.equal(stub.calls().length, 1);
+});
+
+test("#66 ein Fehler beim Wecken bricht das Ablegen nicht ab", async (t) => {
+  const db = openDb(":memory:");
+  const board = new Board(db, { titles: new Map(), projects: new Map() });
+  const inbox = new Inbox(db, board);
+  const waker = new Waker(db, inbox, { cli: () => { throw new Error("kaputt"); } });
+  waker.start();
+  t.after(() => waker.stop());
+  inbox.upsertSession({ id: "codex-b", app: "codex", cwd: "/p/y", status: "idle" });
+  const m = inbox.post({ human: "Andreas" }, "session:codex-b", "Trotzdem ablegen");
+  assert.deepEqual(await waker.reportFor(m.id), []);
+  assert.deepEqual(inbox.pendingFor("codex-b").map((x) => x.id), [m.id]);
 });
 
 test("#66 nach dem Turn ist der Chat wieder weckbar", async (t) => {

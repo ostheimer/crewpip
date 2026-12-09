@@ -197,7 +197,7 @@ export function createMcpServer(
         ? ` Der Empfänger läuft gerade nicht, deshalb stellt CrewPip zu; die Post wartet bis zu seiner nächsten Eingabe. ` +
           "Sobald er wieder läuft, gilt der eigene Weg der App."
         : "";
-      const woke = waker ? describeWake(await waker.reportFor(m.id)) : "";
+      const woke = waker ? describeWake(await waker.reportWithin(m.id)) : "";
       return { content: [{ type: "text", text: `Gesendet als #${m.id} von ${self.label} an ${m.toLabel} (${status}).${note}${woke ? ` ${woke}` : ""}` }] };
     }),
   );
