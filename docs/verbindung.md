@@ -60,6 +60,24 @@ nicht gelöscht. Anlass: Kurzlebige Sitzungen, etwa automatische Prüfläufe, sc
 `SessionEnd`. Am 09.12.2026 standen so rund 240 längst verschwundene Codex-Sitzungen als offen
 in der Datenbank und machten jede Auswertung der offenen Chats teurer.
 
+### Kurzläufe gar nicht erst anmelden
+
+Wer automatisch viele kurze Sitzungen startet (Prüfläufe, Skripte mit `codex exec` oder
+`claude -p`), setzt für diese Läufe `CREWPIP_HOOK_OFF=1`. Der Hook liest dann nur seine Eingabe,
+meldet nichts an den Dienst, schreibt nichts ins Fehlerprotokoll und endet still. Solche
+Sitzungen bekommen keine Post. Codex-Läufe erscheinen dann gar nicht in CrewPip. Claude-Läufe
+sieht der Dienst weiterhin kurz über die Session-Registry von Claude Code (`~/.claude/sessions`)
+und trägt sie aus, sobald ihr Prozess endet; das kostet nur einen kurzen Abgleich. `0`, `false`, `no` oder ein leerer
+Wert schalten den Hook nicht ab. Die Variable muss in der Umgebung des gestarteten Programms
+stehen, zum Beispiel:
+
+```sh
+CREWPIP_HOOK_OFF=1 codex exec "…"
+```
+
+Das MCP-Werkzeug `crewpip` bleibt davon unberührt; ein Kurzlauf, der es nicht braucht, lässt es
+in seiner eigenen Einrichtung weg.
+
 Das Dashboard holt die Sitzungen zusätzlich alle 30 Sekunden neu, weil das Ende eines
 Prozesses kein Ereignis auslöst.
 

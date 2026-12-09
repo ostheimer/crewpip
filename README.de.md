@@ -330,6 +330,7 @@ Jede zugestellte Nachricht nennt ihre Antwortadresse (`antworten an: session:…
 | `CREWPIP_MAX_WAIT_SECONDS` | `50` | Obergrenze für `wait_for_message` |
 | `CREWPIP_URL` (Hook, Vite) | `http://127.0.0.1:7357` | Daemon-Adresse |
 | `CREWPIP_SESSION_NAME` (Hook) | Startzeit | Anzeigename der Session |
+| `CREWPIP_HOOK_OFF` (Hook) | aus | `1`: Der Hook meldet nichts an CrewPip, für automatische Kurzläufe; Claude-Läufe erscheinen über die Registry weiter kurz (`docs/verbindung.md`) |
 | `CREWPIP_CLAUDE_SESSIONS` | `~/.claude/sessions` | Session-Registry von Claude Code |
 | `CREWPIP_RUN_TIMEOUT_MS` | `1800000` | Zeitlimit je Agent-Lauf |
 | `CREWPIP_CLAUDE_MAX_TURNS` | `40` | Zugrunde gelegte Höchstzahl an Zügen |
