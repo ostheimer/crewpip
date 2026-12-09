@@ -152,6 +152,13 @@ export interface ProcActivity {
 export const HOOK_GRACE_MS = 10_000;
 
 /**
+ * Ohne bekannten Prozess lässt sich nicht prüfen, ob eine Sitzung noch läuft. Nach einem Tag
+ * ohne Hook oder MCP-Aufruf gilt sie als beendet (#69); ein laufender Chat meldet sich spätestens
+ * mit seiner nächsten Eingabe zurück und ist dann wieder da.
+ */
+export const STALE_WITHOUT_PROCESS_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Hat der Prozess seit seinem Start einen Turn beendet, ohne dass ein Hook aus ihm kam?
  * Dann hat er die CrewPip-Hooks nicht geladen. Claude Code liest die Hook-Liste beim Start
  * des Prozesses; eine spätere Änderung an ~/.claude/settings.json übernehmen laufende
@@ -209,6 +216,10 @@ const SESSION_TARGETS = `(m.to_target = ? OR m.to_target IN (?, ?)
   OR (? = 'director' AND m.to_target = ?))`;
 /** Rollenadressen haben genau einen Empfänger; ihre Post wird einmal zugestellt, nicht je Session. */
 const ROLE_TARGET = `(m.to_target = 'director' OR m.to_target LIKE 'director@%' OR m.to_target LIKE 'pm:%')`;
+/** Noch nicht zugestellte Post einer Session; Parameter: id, id, ...targetParams. */
+const PENDING = `NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND (d.session_id = ? OR ${ROLE_TARGET}))
+  AND NOT (m.from_kind = 'session' AND m.from_id = ?)
+  AND ${SESSION_TARGETS}`;
 function targetParams(s: SessionRow, board: Board): string[] {
   const id = s.project_id ?? s.project;
   const alias = board.projectAddressId(s.project) === id ? s.project : id;
@@ -313,7 +324,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
       role: r.role,
       roleConflict: r.ended_at ? null : this.roleConflictOf(r),
       spawnedByRun: r.spawned_by_run,
-      pending: r.ended_at ? 0 : this.pendingFor(r.id).length,
+      pending: r.ended_at ? 0 : this.pendingCount(r),
       task: r.ended_at ? null : (() => {
         const t = this.board.taskOfSession(r.id, r.cwd);
         return t ? { id: t.id, title: t.title, status: t.status } : null;
@@ -461,6 +472,29 @@ export class Inbox extends EventEmitter<InboxEvents> {
       for (const r of this.liveInScope(before.role, before.project_id, before.app)) this.claimFromName(r.id, true);
     }
     this.emit("sessions");
+  }
+
+  /**
+   * Sitzungen austragen, die sicher oder sehr wahrscheinlich nicht mehr laufen (#69):
+   * - der bekannte Prozess (Claude: PID aus der Registry, sonst der Agent über dem Hook) lebt
+   *   nicht mehr; das ist derselbe Befund, den connectionOf als „stale“ zeigt;
+   * - kein Prozess bekannt und seit STALE_WITHOUT_PROCESS_MS keine Spur (Hook, MCP-Aufruf).
+   * Ausgetragen heißt beendet, nicht gelöscht: Verlauf, Nachrichten und Zustellungen bleiben, und
+   * meldet sich die Sitzung zurück, ist sie wieder da und bekommt wartende Post (upsertSession).
+   * Ohne diese Regel blieben kurzlebige Sitzungen, die nie ein SessionEnd schickten, dauerhaft
+   * „idle“ oder „working“ und machten jede Auswertung der lebenden Sitzungen teurer.
+   */
+  endStale(now = Date.now()): string[] {
+    const cutoff = new Date(now - STALE_WITHOUT_PROCESS_MS).toISOString();
+    const rows = this.db
+      .prepare("SELECT id, pid, proc_chain, last_seen_at FROM sessions WHERE ended_at IS NULL")
+      .all() as unknown as Pick<SessionRow, "id" | "pid" | "proc_chain" | "last_seen_at">[];
+    const gone = rows.filter((r) => {
+      const pid = r.pid ?? chainOf(r)[0]?.pid ?? null;
+      return pid !== null ? !pidAlive(pid) : r.last_seen_at < cutoff;
+    });
+    for (const r of gone) this.endSession(r.id);
+    return gone.map((r) => r.id);
   }
 
   renameSession(id: string, name: string): Session {
@@ -882,15 +916,20 @@ export class Inbox extends EventEmitter<InboxEvents> {
     const s = this.sessionRow(sessionId);
     if (!s || s.ended_at) return [];
     const rows = this.db
-      .prepare(
-        `SELECT m.* FROM messages m
-         WHERE NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.message_id = m.id AND (d.session_id = ? OR ${ROLE_TARGET}))
-           AND NOT (m.from_kind = 'session' AND m.from_id = ?)
-           AND ${SESSION_TARGETS}
-         ORDER BY m.id ASC LIMIT ?`,
-      )
+      .prepare(`SELECT m.* FROM messages m WHERE ${PENDING} ORDER BY m.id ASC LIMIT ?`)
       .all(s.id, s.id, ...targetParams(s, this.board), limit) as unknown as MessageRow[];
     return rows.map((r) => this.toMessage(r));
+  }
+
+  /**
+   * Anzahl wie pendingFor(id).length, ohne die Nachrichten aufzubauen. Die Sitzungsliste zählt
+   * nur; das Aufbauen samt Zustellungen und Empfängern war 84 % ihrer Kosten (#69).
+   */
+  private pendingCount(s: SessionRow, limit = 50): number {
+    const r = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM messages m WHERE ${PENDING} LIMIT ?)`)
+      .get(s.id, s.id, ...targetParams(s, this.board), limit) as { n: number };
+    return Number(r.n);
   }
 
   recordDelivery(messageId: number, sessionId: string, method: DeliveryMethod): void {

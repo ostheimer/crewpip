@@ -66,6 +66,19 @@ registry.start();
 const nameTimer = setInterval(() => void refreshNames(), 30_000);
 nameTimer.unref();
 
+// Sitzungen ohne lebenden Prozess austragen (#69). Beendet, nicht gelöscht; siehe Inbox.endStale.
+function endStale() {
+  try {
+    const ended = inbox.endStale();
+    if (ended.length) console.log(`[sitzungen] ${ended.length} Sitzung(en) ohne lebenden Prozess ausgetragen`);
+  } catch (e) {
+    console.log(`[sitzungen] Austragen fehlgeschlagen: ${(e as Error).message}`);
+  }
+}
+endStale();
+const staleTimer = setInterval(endStale, 60_000);
+staleTimer.unref();
+
 // Kommen Dateizugriffe nicht mehr zurück, hilft nur ein Neustart (#68). Der Prozess beendet sich,
 // launchd (KeepAlive) startet ihn neu. Zwei Fehlschläge mit je 10 s Frist schließen eine kurze
 // Lastspitze aus; ohne Wächter dauerte der Zustand am 08.12.2026 Stunden.
@@ -95,6 +108,7 @@ daemon.server.listen(config.port, config.host, () => {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     clearInterval(nameTimer);
+    clearInterval(staleTimer);
     watchdog.stop();
     registry.stop();
     runner.stopAll();

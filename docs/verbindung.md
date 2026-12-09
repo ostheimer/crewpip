@@ -10,8 +10,8 @@ denselben Zustand als `verbindung=…`.
 | Post kommt an (`connected`) | nicht ausgetragen, der Hook hat sich mindestens einmal gemeldet, der Agent-Prozess läuft | Post kommt beim nächsten Turn an, auch wenn der Chat gerade ruht. |
 | Ohne Hook (`no-hook`) | eingetragen, aber nie über den Hook gemeldet (nur Claude-Registry oder nur MCP-Aufruf) | CrewPip kennt den Chat, aber ob Post von selbst ankommt, ist offen. Meldet sich der Hook auch nach dem nächsten Turn nicht, Chat neu starten oder Einrichtung prüfen. |
 | Neustart nötig (`restart-needed`) | Claude: der Prozess läuft, hat seit seinem Start mindestens einen Turn beendet (Registry `status` = `idle`, letzte Statusänderung mindestens 10 s nach dem Start und mindestens 10 s her), aber kein Hook kam aus diesem Prozess | Der Chat hat die CrewPip-Hooks nicht geladen. Nur ein Neustart des Chats hilft (siehe unten). |
-| Veraltet (`stale`) | der Agent-Prozess läuft nicht mehr, der Eintrag ist aber offen | Liegen gebliebener Eintrag. |
-| Beendet (`ended`) | ausgetragen (SessionEnd, Claude-Registry, Platzhalter abgelöst oder von Hand) | erscheint nicht in der Übersicht. |
+| Veraltet (`stale`) | der Agent-Prozess läuft nicht mehr, der Eintrag ist aber offen | Liegen gebliebener Eintrag. Der Dienst trägt ihn innerhalb einer Minute aus (#69). |
+| Beendet (`ended`) | ausgetragen (SessionEnd, Claude-Registry, Platzhalter abgelöst, von Hand oder vom Dienst, siehe „Austragen ohne lebenden Prozess“) | erscheint nicht in der Übersicht. Verlauf und Post bleiben; meldet sich der Chat zurück, ist er wieder da und bekommt wartende Post. |
 
 ## Signale
 
@@ -31,7 +31,7 @@ denselben Zustand als `verbindung=…`.
   Agent an der Spitze der Prozesskette (bei Codex der gemeinsame `codex`-Prozess der
   ChatGPT-App). Geprüft mit `kill(pid, 0)`.
 - **Letzter Kontakt:** `last_seen_at`, gesetzt bei jedem Hook- und MCP-Kontakt. Er wird
-  angezeigt, entscheidet aber nicht über den Zustand.
+  angezeigt und entscheidet nur bei Chats ohne bekannten Prozess über das Austragen.
 
 ## Warum kein Zeitfenster
 
@@ -43,6 +43,19 @@ Prozesszustand ist deshalb das tragfähigere Signal.
 
 Grenze: Ein Codex-Thread, der ohne `SessionEnd` verschwindet, bleibt verbunden, solange die
 ChatGPT-App läuft. Der letzte Kontakt steht deshalb an jedem Chat dabei.
+
+## Austragen ohne lebenden Prozess (#69)
+
+Der Dienst prüft einmal pro Minute alle offenen Chats (`Inbox.endStale`) und trägt aus:
+
+- Chats, deren bekannter Prozess nicht mehr läuft (der Zustand „Veraltet“);
+- Chats ohne bekannten Prozess (weder Registry-PID noch Prozesskette), die seit 24 Stunden
+  keinen Hook- oder MCP-Kontakt hatten.
+
+Ein Chat mit lebendem Prozess bleibt offen, gleich wie lange er ruht. Ausgetragen heißt beendet,
+nicht gelöscht. Anlass: Kurzlebige Sitzungen, etwa automatische Prüfläufe, schicken oft kein
+`SessionEnd`. Am 09.12.2026 standen so rund 240 längst verschwundene Codex-Sitzungen als offen
+in der Datenbank und machten jede Auswertung der offenen Chats teurer.
 
 Das Dashboard holt die Sitzungen zusätzlich alle 30 Sekunden neu, weil das Ende eines
 Prozesses kein Ereignis auslöst.

@@ -34,6 +34,9 @@ import { checkDatabase, checkFiles } from "./health.js";
  */
 export const HOOK_PROBE_MS = 1500;
 
+/** Bündelungsfenster für Sitzungs- und Projektliste an die Oberfläche (#69). */
+export const LIST_BROADCAST_MS = 200;
+
 /** Frist für die Dateiprüfung in /api/health. Die Aufrufer warten 1 bis 2 s auf die Antwort. */
 export const HEALTH_FILES_MS = 500;
 
@@ -425,6 +428,25 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     const data = JSON.stringify(ev);
     for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(data);
   };
+  /**
+   * Sitzungs- und Projektliste nur bauen, wenn eine Oberfläche zusieht, und viele Änderungen kurz
+   * hintereinander zu einem Versand bündeln (#69). Vorher baute jede einzelne Änderung an einer
+   * Sitzung die ganze Liste neu, auch ohne offene Oberfläche: Bei 310 offenen Sitzungen kostete
+   * das je Aufbau rund 100 ms, ein Registry-Abgleich mit 112 Einträgen blockierte den Dienst 5,7 s.
+   * Gesendet wird der Stand zum Versandzeitpunkt, also immer der neueste.
+   */
+  const pendingLists = new Map<"sessions" | "projects", NodeJS.Timeout>();
+  const watched = () => [...wss.clients].some((c) => c.readyState === WebSocket.OPEN);
+  const broadcastList = (type: "sessions" | "projects") => {
+    if (pendingLists.has(type) || !watched()) return;
+    const timer = setTimeout(() => {
+      pendingLists.delete(type);
+      if (!watched()) return;
+      broadcast(type === "sessions" ? { type, sessions: inbox.sessions() } : { type, projects: board.projects() });
+    }, LIST_BROADCAST_MS);
+    timer.unref();
+    pendingLists.set(type, timer);
+  };
   wss.on("connection", (ws) => {
     ws.send(JSON.stringify({ type: "sessions", sessions: inbox.sessions() } satisfies WsEvent));
     ws.send(JSON.stringify({ type: "projects", projects: board.projects() } satisfies WsEvent));
@@ -432,10 +454,10 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     ws.send(JSON.stringify({ type: "runs", runs: runner.runs({ limit: 50 }) } satisfies WsEvent));
   });
   inbox.on("message", (message) => broadcast({ type: "message", message }));
-  inbox.on("sessions", () => broadcast({ type: "sessions", sessions: inbox.sessions() }));
+  inbox.on("sessions", () => broadcastList("sessions"));
   inbox.on("delivery", (messageId, delivery) => broadcast({ type: "delivery", messageId, delivery }));
   board.on("tasks", () => broadcast({ type: "tasks", tasks: board.tasks({ status: ["open", "claimed", "review", "done", "cancelled"] }) }));
-  board.on("projects", () => broadcast({ type: "projects", projects: board.projects() }));
+  board.on("projects", () => broadcastList("projects"));
   runner.on("runs", () => broadcast({ type: "runs", runs: runner.runs({ limit: 50 }) }));
   runner.on("item", (runId, item) => broadcast({ type: "run-item", runId, item }));
 
@@ -476,6 +498,8 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     runner,
     close: () =>
       new Promise<void>((resolve) => {
+        for (const t of pendingLists.values()) clearTimeout(t);
+        pendingLists.clear();
         for (const c of wss.clients) c.terminate();
         wss.close(() => server.close(() => resolve()));
       }),
