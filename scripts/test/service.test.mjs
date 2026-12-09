@@ -249,7 +249,8 @@ for (const { action, upgrade, managed, systemNode, sameCheckout, nodeFlags = [] 
         `
 const http = require("node:http");
 import(${JSON.stringify(runner)}).then(({ claudeApp }) => {
-  const report = { entry: __filename, cwd: process.cwd(), args: process.argv.slice(2), nodeFlags: process.execArgv, node: process.execPath, cli: claudeApp.bin(), setting: process.env.APP_SETTING, path: process.env.PATH };
+  // ok wie beim echten Dienst: restart und install verlangen einen gesunden Bericht (#68).
+  const report = { ok: true, entry: __filename, cwd: process.cwd(), args: process.argv.slice(2), nodeFlags: process.execArgv, node: process.execPath, cli: claudeApp.bin(), setting: process.env.APP_SETTING, path: process.env.PATH };
   http.createServer((req, res) => {
     res.writeHead(req.headers["x-crewpip-token"] === "fixture-only" ? 200 : 401, { "content-type": "application/json" });
     res.end(JSON.stringify(report));
@@ -356,6 +357,7 @@ pid.write_text(str(child.pid))
       "Der Runner findet die zugesagte CLI nicht",
     );
     assert.deepEqual(report, {
+      ok: true,
       entry: path.join(checkout, daemon),
       cwd: checkout,
       args,

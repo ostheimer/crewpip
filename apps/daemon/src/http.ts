@@ -23,7 +23,18 @@ import type { Board } from "./board.js";
 import type { Runner } from "./runner/index.js";
 import { createMcpServer } from "./mcp.js";
 import { createAuth, hostAllowed } from "./auth.js";
-import { systemProbe, type ProcessProbe } from "./peer.js";
+import { systemProbe, type ProcessProbe, type Proc } from "./peer.js";
+import { checkDatabase, checkFiles } from "./health.js";
+
+/**
+ * Der Hook gibt nach 2,5 s auf (CREWPIP_HOOK_TIMEOUT_MS). lsof und ps dürfen bis zu 3 s brauchen;
+ * so lange wartet der Hook-Endpunkt nicht, sonst läuft der Hook ins Zeitlimit (#68). Ohne Kette
+ * erkennt der Daemon die Session am Verzeichnis, und der nächste Hook sucht erneut.
+ */
+export const HOOK_PROBE_MS = 1500;
+
+/** Frist für die Dateiprüfung in /api/health. Die Aufrufer warten 1 bis 2 s auf die Antwort. */
+export const HEALTH_FILES_MS = 500;
 
 /** Hinweis, wenn die Anfrage von einer entfernten App kommt (#65); sonst null. */
 function retiredHint(...apps: unknown[]): string | null {
@@ -49,6 +60,8 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     allowedHosts?: string[];
     /** Wer hält die Verbindung? Standard: lsof und ps; Tests setzen eine Attrappe ein. */
     probe?: ProcessProbe;
+    /** Ziel der Dateiprüfung in /api/health; Standard: die Board-Dateien, sonst das Arbeitsverzeichnis. */
+    healthPath?: string;
   } = {}): DaemonHandle {
   const log = opts.log ?? ((l: string) => console.log(l));
   const probe = opts.probe ?? systemProbe();
@@ -138,8 +151,14 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     // ist oder die Session (neu) startet; sonst kostet der Hook keine Zeit.
     if (event !== "session-end" && (event === "session-start" || !inbox.procChainAlive(session.id))) {
       try {
-        const chain = await probe.agentChain({ remoteAddress: req.socket.remoteAddress, remotePort: req.socket.remotePort, localAddress: req.socket.localAddress, localPort: req.socket.localPort });
-        if (chain.length) inbox.setProcChain(session.id, chain);
+        const ends = { remoteAddress: req.socket.remoteAddress, remotePort: req.socket.remotePort, localAddress: req.socket.localAddress, localPort: req.socket.localPort };
+        let timer: NodeJS.Timeout | undefined;
+        const chain = await Promise.race([
+          probe.agentChain(ends),
+          new Promise<Proc[] | null>((r) => (timer = setTimeout(() => r(null), HOOK_PROBE_MS))),
+        ]).finally(() => clearTimeout(timer));
+        if (chain === null) log(`[hooks] Prozesskette für ${session.label} nach ${HOOK_PROBE_MS} ms nicht ermittelt, weiter ohne`);
+        else if (chain.length) inbox.setProcChain(session.id, chain);
       } catch (e) {
         log(`[hooks] Prozesskette für ${session.label} nicht ermittelt: ${(e as Error).message}`);
       }
@@ -192,7 +211,15 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
   });
 
   // ---------------------------------------------------------------- API
-  app.get("/api/health", (_req, res) => res.json({ ok: true, version: "0.3.0", schema: opts.schemaVersion ?? null }));
+  // Prüft Datenbank und Dateizugriffe, statt nur zu antworten (#68). Bleibt unter einer Sekunde,
+  // weil Neustart, service:status und Umzug kurz darauf warten.
+  const healthPath = opts.healthPath ?? opts.webDist ?? process.cwd();
+  app.get("/api/health", async (_req, res) => {
+    const database = checkDatabase(() => inbox.ping());
+    const files = await checkFiles(healthPath, HEALTH_FILES_MS);
+    const ok = database.ok && files.ok;
+    res.status(ok ? 200 : 503).json({ ok, version: "0.3.0", schema: opts.schemaVersion ?? null, checks: { database, files } });
+  });
   app.get("/api/sessions", (req, res) => res.json(inbox.sessions({ includeEnded: req.query.all === "1" })));
   app.patch("/api/sessions/:id", (req, res) => {
     const b = (req.body ?? {}) as { name?: string; role?: SessionRole | null };

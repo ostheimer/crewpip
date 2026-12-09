@@ -283,6 +283,11 @@ export class Inbox extends EventEmitter<InboxEvents> {
     super();
   }
 
+  /** Lesender Zugriff für /api/health (#68); wirft, wenn die Datenbank nicht lesbar ist. */
+  ping(): void {
+    this.db.prepare("SELECT 1 FROM sessions LIMIT 1").get();
+  }
+
   // ---- Sessions ---------------------------------------------------------
 
   private sessionRow(id: string): SessionRow | undefined {

@@ -133,16 +133,26 @@ async function health() {
       headers: t ? { "x-crewpip-token": t } : {},
       signal: AbortSignal.timeout(2000),
     });
-    return res.ok ? await res.json() : null;
+    // 503 heißt: der Dienst antwortet, aber eine Prüfung schlägt fehl (#68). Der Bericht nennt sie.
+    if (res.ok || res.status === 503) return await res.json();
+    return null;
   } catch {
     return null;
   }
 }
 
+/** Kurzer Text zu den fehlgeschlagenen Prüfungen eines Health-Berichts. */
+function failedChecks(h) {
+  return Object.entries(h?.checks ?? {})
+    .filter(([, c]) => !c.ok)
+    .map(([name, c]) => `${name}: ${c.error ?? "fehlgeschlagen"}`)
+    .join("; ") || "unbekannt";
+}
+
 async function waitHealthy(tries = 20) {
   for (let i = 0; i < tries; i++) {
     const h = await health();
-    if (h) return h;
+    if (h?.ok) return h;
     await new Promise((r) => setTimeout(r, 500));
   }
   return null;
@@ -216,7 +226,7 @@ async function main() {
       await bootstrap();
       const h = await waitHealthy();
       if (!h) {
-        console.error(`Dienst geladen, aber http://127.0.0.1:${port}/api/health antwortet nicht. Log: ${logPath}`);
+        console.error(`Dienst geladen, aber http://127.0.0.1:${port}/api/health meldet sich nicht gesund. Log: ${logPath}`);
         process.exit(1);
       }
       console.log(
@@ -239,8 +249,9 @@ async function main() {
       console.log(
         `launchd: ${state}${pid !== "-" ? ` (pid ${pid})` : ""}  plist: ${fs.existsSync(plistPath) ? plistPath : "fehlt"}`,
       );
-      console.log(`health:  ${h ? `ok, Version ${h.version}` : "keine Antwort"} auf http://127.0.0.1:${port}`);
-      process.exit(loaded && h ? 0 : 1);
+      const text = !h ? "keine Antwort" : h.ok ? `ok, Version ${h.version}` : `gestört (${failedChecks(h)})`;
+      console.log(`health:  ${text} auf http://127.0.0.1:${port}`);
+      process.exit(loaded && h?.ok ? 0 : 1);
     }
     default:
       console.log("Verwendung: node scripts/service.mjs install|uninstall|restart|status|migrate");
