@@ -1,6 +1,7 @@
 import http from "node:http";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
 import express, { type Request, type Response } from "express";
 import { WebSocketServer, WebSocket } from "ws";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -60,7 +61,7 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     allowedHosts?: string[];
     /** Wer hält die Verbindung? Standard: lsof und ps; Tests setzen eine Attrappe ein. */
     probe?: ProcessProbe;
-    /** Ziel der Dateiprüfung in /api/health; Standard: die Board-Dateien, sonst das Arbeitsverzeichnis. */
+    /** Ziel der Dateiprüfung in /api/health; der Dienst nimmt sein Datenverzeichnis. */
     healthPath?: string;
   } = {}): DaemonHandle {
   const log = opts.log ?? ((l: string) => console.log(l));
@@ -213,7 +214,7 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
   // ---------------------------------------------------------------- API
   // Prüft Datenbank und Dateizugriffe, statt nur zu antworten (#68). Bleibt unter einer Sekunde,
   // weil Neustart, service:status und Umzug kurz darauf warten.
-  const healthPath = opts.healthPath ?? opts.webDist ?? process.cwd();
+  const healthPath = opts.healthPath ?? os.tmpdir();
   app.get("/api/health", async (_req, res) => {
     const database = checkDatabase(() => inbox.ping());
     const files = await checkFiles(healthPath, HEALTH_FILES_MS);

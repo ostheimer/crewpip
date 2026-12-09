@@ -19,9 +19,15 @@ export interface HealthCheck {
   /** Dauer in Millisekunden; bei einer überschrittenen Frist die Frist selbst. */
   ms: number;
   error?: string;
+  /** Auskunft ohne Störung, etwa wenn das Prüfziel fehlt. */
+  note?: string;
 }
 
-/** Asynchroner Dateizugriff über den Threadpool, mit Frist. */
+/**
+ * Asynchroner Dateizugriff über den Threadpool, mit Frist. Geprüft wird, ob überhaupt ein
+ * Ergebnis zurückkommt: Auch ein Fehler wie ENOENT beweist, dass der Weg funktioniert. Nur eine
+ * überschrittene Frist ist eine Störung; sonst würde ein fehlender Ordner einen Neustart auslösen.
+ */
 export function checkFiles(target: string, timeoutMs: number): Promise<HealthCheck> {
   const t0 = performance.now();
   return new Promise<HealthCheck>((resolve) => {
@@ -36,7 +42,7 @@ export function checkFiles(target: string, timeoutMs: number): Promise<HealthChe
       },
       (e: Error) => {
         clearTimeout(timer);
-        resolve({ ok: false, ms: Math.round(performance.now() - t0), error: `Dateizugriff fehlgeschlagen: ${e.message}` });
+        resolve({ ok: true, ms: Math.round(performance.now() - t0), note: `Prüfziel nicht lesbar: ${e.message}` });
       },
     );
   });
@@ -70,7 +76,7 @@ export function startWatchdog(o: {
   const timer = setInterval(() => {
     if (running || stopped) return;
     running = true;
-    void o.check().then((c) => {
+    void o.check().catch((e: Error): HealthCheck => ({ ok: false, ms: 0, error: `Prüfung fehlgeschlagen: ${e.message}` })).then((c) => {
       running = false;
       if (stopped) return;
       if (c.ok) {

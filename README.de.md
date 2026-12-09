@@ -154,6 +154,11 @@ Weitere Befehle: `pnpm service:status`, `pnpm service:restart` (baut vorher neu)
 `pnpm service:uninstall`. Der Dienst heißt `crewpip`, die Plist liegt unter
 `~/Library/LaunchAgents/`, das Log unter `~/.crewpip/daemon.log`.
 
+`pnpm service:status` prüft auch, ob der Dienst gesund ist: Er liest die Datenbank und wartet
+auf einen Dateizugriff. Kommt dieser nicht zurück, meldet der Status „gestört“ mit Grund. Bleibt
+der Zustand eine gute Minute bestehen, beendet sich der Dienst selbst, und launchd startet ihn
+neu (#68). Laufende Läufe gehen dabei verloren.
+
 Von Hand: `pnpm build && node apps/daemon/dist/index.js`. Entwicklung: `pnpm dev` startet
 Daemon (tsx watch) und Vite (Port 5173, proxyt auf den Daemon); vorher den Dienst stoppen,
 sonst ist der Port belegt.
@@ -213,7 +218,8 @@ pnpm db:migrate   # offene anwenden, ohne den Daemon zu starten
 pnpm db:backup    # nur sichern
 ```
 
-`GET /api/health` nennt den Schemastand mit. Einen neuen Umzug legt man als weiteren Eintrag
+`GET /api/health` nennt den Schemastand mit und prüft Datenbank und Dateizugriffe (`checks`).
+Schlägt eine Prüfung fehl, antwortet es mit 503 und `ok: false`. Einen neuen Umzug legt man als weiteren Eintrag
 in `MIGRATIONS` an; die Kennung wird nach dem Anlegen nie mehr geändert.
 
 ## Apps anbinden

@@ -32,7 +32,7 @@ fs.writeFileSync(path.join(webDist, "app.js"), "console.log('board');");
 const slow = { ms: 0 };
 const probe: ProcessProbe = {
   owner: async () => null,
-  agentChain: () => new Promise((r) => setTimeout(() => r([]), slow.ms)),
+  agentChain: () => new Promise((r) => setTimeout(() => r([]), slow.ms).unref()),
 };
 
 let daemon: DaemonHandle;
@@ -42,7 +42,7 @@ before(async () => {
   const db = openDb(":memory:");
   const board = new Board(db);
   const runner = new Runner(db, board, { logDir: path.join(dir, "runs"), log: () => {} });
-  daemon = createDaemon(new Inbox(db, board), board, runner, { token: TOKEN, log: () => {}, webDist, probe });
+  daemon = createDaemon(new Inbox(db, board), board, runner, { token: TOKEN, log: () => {}, webDist, probe, healthPath: dir });
   await new Promise<void>((r) => daemon.server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(daemon.server.address() as AddressInfo).port}`;
 });
@@ -50,16 +50,21 @@ after(async () => {
   await daemon.close();
 });
 
-/** Belegt alle libuv-Worker; der Rückgabewert gibt sie wieder frei. */
-function jamThreadpool(): () => void {
+/** Belegt alle libuv-Worker (der Test setzt UV_THREADPOOL_SIZE nicht, also 4); die Rückgabe gibt sie frei. */
+function jamThreadpool(): () => Promise<void> {
   const fifo = path.join(dir, `fifo-${process.hrtime.bigint()}`);
   execFileSync("mkfifo", [fifo]);
-  const size = Number(process.env.UV_THREADPOOL_SIZE ?? 4);
-  const blocked = Array.from({ length: size }, () => fs.promises.open(fifo, "r").then((h) => h.close()));
-  return () => {
-    // O_RDWR blockiert bei einer FIFO nicht und zählt als Schreiber: die wartenden open() kehren zurück.
-    fs.closeSync(fs.openSync(fifo, "r+"));
-    void Promise.all(blocked).finally(() => fs.rmSync(fifo, { force: true }));
+  const blocked = Array.from({ length: 4 }, () => fs.promises.open(fifo, "r").then((h) => h.close()));
+  return async () => {
+    // O_RDWR blockiert bei einer FIFO nicht und zählt als Schreiber. Er bleibt offen, bis alle
+    // wartenden open() zurück sind, damit keiner wieder einschläft.
+    const writer = fs.openSync(fifo, "r+");
+    try {
+      await Promise.all(blocked);
+    } finally {
+      fs.closeSync(writer);
+      fs.rmSync(fifo, { force: true });
+    }
   };
 }
 
@@ -101,10 +106,9 @@ test("#68 Hänger: /api/health erkennt, dass Dateizugriffe nicht zurückkommen, 
     assert.equal(h.checks.files.ok, false);
     assert.equal(h.checks.database.ok, true, "Datenbank selbst ist in Ordnung");
   } finally {
-    release();
+    await release();
   }
   // Nach der Freigabe ist der Dienst wieder gesund.
-  await new Promise((r) => setTimeout(r, 50));
   const r = await timed(`${base}/api/health`, auth);
   assert.equal(JSON.parse(r.body).ok, true);
 });
@@ -123,10 +127,12 @@ test("#68 Wächter: bleibt der Hänger bestehen, löst er den Neustart aus", asy
       log: () => {},
     });
     for (let i = 0; i < 40 && !stuck.length; i++) await new Promise((r) => setTimeout(r, 25));
+    // Weiter warten: Ein zweiter Ausschlag fiele sonst nicht auf.
+    await new Promise((r) => setTimeout(r, 300));
     assert.equal(stuck.length, 1, "Wächter meldet den Hänger genau einmal");
   } finally {
     dog?.stop();
-    release();
+    await release();
   }
 });
 
@@ -134,6 +140,32 @@ test("#68 Wächter: ein gesunder Dienst wird nicht neu gestartet", async () => {
   const { startWatchdog, checkFiles } = await import("../src/health.js");
   let stuck = 0;
   const dog = startWatchdog({ check: () => checkFiles(webDist, 100), intervalMs: 20, failures: 2, onStuck: () => stuck++, log: () => {} });
+  await new Promise((r) => setTimeout(r, 300));
+  dog.stop();
+  assert.equal(stuck, 0);
+});
+
+test("#68 Fehlendes Prüfziel ist kein Hänger: Health bleibt ok, der Wächter startet nicht neu", async () => {
+  const { startWatchdog, checkFiles } = await import("../src/health.js");
+  const missing = path.join(dir, "gibt-es-nicht");
+  const c = await checkFiles(missing, 200);
+  assert.equal(c.ok, true, "ENOENT ist ein zurückgekommenes Ergebnis");
+  assert.match(c.note ?? "", /ENOENT/);
+
+  const db = openDb(":memory:");
+  const board = new Board(db);
+  const runner = new Runner(db, board, { logDir: path.join(dir, "runs2"), log: () => {} });
+  const other = createDaemon(new Inbox(db, board), board, runner, { token: TOKEN, log: () => {}, probe, healthPath: missing });
+  await new Promise<void>((r) => other.server.listen(0, "127.0.0.1", r));
+  try {
+    const r = await timed(`http://127.0.0.1:${(other.server.address() as AddressInfo).port}/api/health`, auth);
+    assert.equal(r.status, 200, r.body);
+  } finally {
+    await other.close();
+  }
+
+  let stuck = 0;
+  const dog = startWatchdog({ check: () => checkFiles(missing, 100), intervalMs: 20, failures: 2, onStuck: () => stuck++, log: () => {} });
   await new Promise((r) => setTimeout(r, 300));
   dog.stop();
   assert.equal(stuck, 0);

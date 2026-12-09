@@ -26,8 +26,11 @@ const runner = new Runner(db, board, {
 });
 const authDisabled = process.env.CREWPIP_AUTH === "off";
 const token = authDisabled ? "" : loadOrCreateToken();
+// Ziel der Dateiprüfungen (#68): das Datenverzeichnis, das es immer gibt, anders als web/dist.
+const dataDir = path.dirname(config.dbPath);
 const daemon = createDaemon(inbox, board, runner, {
   webDist,
+  healthPath: dataDir,
   schemaVersion: schemaVersion(db),
   token,
   authDisabled,
@@ -67,10 +70,12 @@ nameTimer.unref();
 // launchd (KeepAlive) startet ihn neu. Zwei Fehlschläge mit je 10 s Frist schließen eine kurze
 // Lastspitze aus; ohne Wächter dauerte der Zustand am 08.12.2026 Stunden.
 const watchdog = startWatchdog({
-  check: () => checkFiles(webDist, 10_000),
+  check: () => checkFiles(dataDir, 10_000),
   intervalMs: 30_000,
   failures: 2,
   log: (l) => console.log(l),
+  // Laufende Läufe bekommen SIGTERM und gehen verloren, wie bei jedem Neustart des Dienstes;
+  // ihr Ende meldet der neue Dienst nicht mehr. Das ist der Preis dafür, dass Post wieder fließt.
   onStuck: (c) => {
     console.log(`[wächter] ${new Date().toISOString()} Dateizugriffe hängen (${c.error}); Dienst beendet sich für einen Neustart durch launchd (#68)`);
     runner.stopAll();
