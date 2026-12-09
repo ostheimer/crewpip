@@ -32,7 +32,9 @@ nur, was ein Agent im Alltag wissen muss.
   haben keinen dokumentierten eigenen Weg und nutzen CrewPip auch untereinander
   (`docs/kommunikation.md`).
 - **„Gesendet“ heißt nicht „gelesen“.** Post kommt beim Empfänger erst an seiner nächsten
-  Turn-Grenze an. Ein ruhender Chat wird nicht geweckt; die Nachricht wartet, bis dort jemand
+  Turn-Grenze an. Einen ruhenden Codex-Chat weckt CrewPip über `codex queue` (`wake: false`
+  schaltet das je Nachricht ab); `post_message` meldet, ob das geklappt hat. Andere ruhende Chats
+  und von der Codex-App entladene werden nicht geweckt; die Nachricht wartet, bis dort jemand
   etwas eingibt. Wer auf eine Antwort angewiesen ist, wartet mit `wait_for_message` oder sagt
   dem Menschen, dass der andere Chat angestoßen werden muss.
 - **Rollen nur ausdrücklich umhängen.** `pm:<projekt>@<app>` und `director@<app>` haben genau

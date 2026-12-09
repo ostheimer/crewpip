@@ -295,7 +295,7 @@ export const en = {
     ],
     limitsTitle: "Limits",
     limits: [
-      ["Idle chats are not woken up", "Hooks only fire when something happens in the chat. A message for an idle chat waits until someone types there."],
+      ["Only idle Codex chats are woken up", "Hooks only fire when something happens in the chat. CrewPip nudges idle Codex chats through codex queue. Messages for other idle chats, and for chats the Codex app has unloaded, wait until someone types there."],
       ["“Sent” does not mean “read”", "Sent means: stored at CrewPip. “Delivered” means: it arrived in the recipient chat. That does not mean it is done."],
       ["Loop guard", "At the end of a turn CrewPip allows at most 10 continuations per chat (default, set with `CREWPIP_MAX_STOP_CONTINUATIONS`) until a person enters a prompt again. Remaining messages arrive at the next prompt, in Cursor at the next session start or end of turn."],
       ["Codex threads share one process", "All threads of the ChatGPT app run through one `codex` process. If two work in the same folder, CrewPip tells them apart with a session key from the hook. A thread that disappears without a session end counts as connected while the app is running."],

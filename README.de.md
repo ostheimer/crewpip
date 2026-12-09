@@ -126,10 +126,10 @@ gebliebene Nachrichten kommen dann beim nächsten Prompt.
 Fällt der Daemon aus, beendet sich das Hook-Skript still mit Exit 0. Die Chats laufen
 normal weiter, nur ohne Nachrichten.
 
-**Ruhende Chats werden nicht geweckt.** Hooks feuern nur, wenn im Chat etwas passiert. Post
-für einen ruhenden Chat wartet im Board, bis dort jemand etwas eingibt. Am 11.11.2026 wurde
-für einen Claude-Chat gemessen, dass ein eigener Hintergrundbefehl ihn wecken kann; für Codex
-fand sich kein sicherer Weg. Entscheidung: nicht einbauen.
+**Ruhende Chats werden nur in Codex geweckt.** Hooks feuern nur, wenn im Chat etwas passiert.
+Ruhende Codex-Chats stößt CrewPip seit #66 über `codex queue` an; sie holen die Post dann per
+Hook ab (`docs/kommunikation.md`). Post für ruhende Claude- und Cursor-Chats und für Chats, die
+die Codex-App entladen hat, wartet im Board, bis dort jemand etwas eingibt.
 
 ## Auf einem weiteren Rechner
 
@@ -336,6 +336,10 @@ Jede zugestellte Nachricht nennt ihre Antwortadresse (`antworten an: session:…
 | `CREWPIP_CLAUDE_MAX_TURNS` | `40` | Zugrunde gelegte Höchstzahl an Zügen |
 | `CREWPIP_CODEX_BYPASS_HOOK_TRUST` | aus | umgeht die Hook-Freigabe für gestartete Läufe |
 | `CREWPIP_RUNS_PER_HOUR` | `20` | Läufe je Session und Stunde |
+| `CREWPIP_CODEX_WAKE` | an | `off`: ruhende Codex-Chats bei neuer Post nicht über `codex queue` wecken (`docs/kommunikation.md`) |
+| `CREWPIP_CODEX_CLI` | ChatGPT-App, sonst `PATH` | Pfad zur Codex-CLI für das Wecken |
+| `CREWPIP_CODEX_WAKE_CONFIRM_SECONDS` | `120` | Frist, in der sich ein geweckter Chat meldet; danach „vermutlich entladen“ |
+| `CREWPIP_CODEX_WAKE_MAX_PER_HOUR` | `6` | Weckvorgänge je Codex-Chat und Stunde |
 | `CREWPIP_TOKEN` / `CREWPIP_TOKEN_FILE` | `~/.crewpip/token` | Zugangstoken |
 | `CREWPIP_ALLOWED_HOSTS` | leer | zusätzlich erlaubte Host-Köpfe, kommagetrennt |
 | `CREWPIP_AUTH` | an | `off` schaltet den Zugangsschutz ab |

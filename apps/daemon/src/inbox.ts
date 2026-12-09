@@ -35,8 +35,13 @@ import type { Board } from "./board.js";
 /** Abgelegte Nachricht; waitsForNextInput: Claude an Claude, der Empfänger ruht (#56). */
 export type PostedMessage = Message & { waitsForNextInput?: true };
 
+/** Zusatzangaben zu einer abgelegten Nachricht; wake: false schaltet das Wecken ab (#66). */
+export interface PostInfo {
+  wake: boolean;
+}
+
 export interface InboxEvents {
-  message: [Message];
+  message: [Message, PostInfo?];
   sessions: [];
   delivery: [number, Delivery];
 }
@@ -831,7 +836,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
    * Empfänger gerade läuft; ruht er, wartet die Post (#56).
    * internal: Meldung von CrewPip selbst (etwa das Ende eines Laufs), nicht von einem Chat.
    */
-  post(from: { sessionId: string } | { human: string }, toRaw: string, text: string, opts: { internal?: boolean } = {}): PostedMessage {
+  post(from: { sessionId: string } | { human: string }, toRaw: string, text: string, opts: { internal?: boolean; wake?: boolean } = {}): PostedMessage {
     const body = text.trim();
     if (!body) throw new Error("Leere Nachricht");
     const retired = retiredTargetHint(toRaw);
@@ -883,7 +888,7 @@ export class Inbox extends EventEmitter<InboxEvents> {
     }
     const row = this.db.prepare("SELECT * FROM messages WHERE id = ?").get(Number(res.lastInsertRowid)) as unknown as MessageRow;
     const msg = this.toMessage(row);
-    this.emit("message", msg);
+    this.emit("message", msg, { wake: opts.wake !== false });
     this.emit("sessions");
     return waitsForNextInput ? { ...msg, waitsForNextInput: true } : msg;
   }
@@ -896,6 +901,37 @@ export class Inbox extends EventEmitter<InboxEvents> {
     if (to.kind === "session") return [this.sessionRow(to.id)!];
     // Ohne Absender, damit ein Absender, der die Rolle selbst hält, mitgezählt wird.
     return this.targetSessions({ from_kind: "human", from_id: "", to_target: formatTarget(to), created_at: new Date().toISOString() } as MessageRow);
+  }
+
+  /**
+   * Codex-Chats, die eine Nachricht wecken soll (#66): nur bei Post an einen bestimmten Chat oder
+   * an eine Rolle in Codex, nie bei Rundschreiben (project:, app:, all). Ein ausgetragener Chat
+   * zählt mit: CrewPip trägt Codex-Chats ohne bekannten Prozess nach einem Tag ohne Hook aus (#69),
+   * obwohl sie in der Codex-App weiter bestehen. Hat eine Rolle keinen lebenden Inhaber, ist der
+   * zuletzt gesehene ausgetragene Inhaber gemeint; meldet er sich, bekommt er die Rollen-Post.
+   */
+  wakeCandidates(m: Message): Session[] {
+    const t = m.to;
+    const sender = m.from.kind === "session" ? m.from.id : null;
+    let rows: SessionRow[] = [];
+    if (t.kind === "session") {
+      const r = this.sessionRow(t.id);
+      rows = r ? [r] : [];
+    } else if ((t.kind === "pm" || t.kind === "director") && t.app === "codex") {
+      rows = this.recipientsOf(t);
+      if (!rows.length) {
+        const projectId = t.kind === "pm" ? this.board.projectAddressId(t.project) : null;
+        if (t.kind === "pm" && !projectId) return [];
+        const last = this.db
+          .prepare(
+            `SELECT * FROM sessions WHERE app = 'codex' AND role = ? AND (? IS NULL OR project_id = ?) AND ended_at IS NOT NULL
+             ORDER BY last_seen_at DESC LIMIT 1`,
+          )
+          .get(t.kind, projectId, projectId) as SessionRow | undefined;
+        rows = last ? [last] : [];
+      }
+    }
+    return rows.filter((r) => r.app === "codex" && r.id !== sender && !r.id.startsWith(PLACEHOLDER_PREFIX)).map((r) => this.toSession(r));
   }
 
   /**

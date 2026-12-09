@@ -32,6 +32,7 @@ import type { Inbox } from "./inbox.js";
 import type { Board } from "./board.js";
 import type { Runner } from "./runner/index.js";
 import type { Proc } from "./peer.js";
+import { describeWake, type Waker } from "./wake.js";
 
 function renderTask(t: Task): string {
   const parts = [
@@ -133,6 +134,7 @@ export function createMcpServer(
   runner: Runner,
   app: AppKind,
   caller: () => Promise<Proc | null> = async () => null,
+  waker?: Waker,
 ): McpServer {
   const server = new McpServer({ name: "crewpip", version: "0.3.0" });
   let callerOnce: Promise<Proc | null> | null = null;
@@ -171,12 +173,20 @@ export function createMcpServer(
         "CrewPip vermittelt nur zwischen Apps: Post an einen laufenden Chat derselben App wird abgelehnt, wenn die App einen eigenen Weg hat " +
         "(Claude Code: ListAgents und SendMessage). Ruht der Empfänger oder ist die Rolle unbesetzt, stellt CrewPip zu, und die Post " +
         "wartet bis zu seiner nächsten Eingabe. " +
+        "Ruht ein Codex-Chat (session:<id>, pm:<projekt>@codex, director@codex), weckt CrewPip ihn über codex queue; " +
+        "wake: false schaltet das für diese Nachricht ab. " +
         'Zum Antworten den Wert aus "antworten an" verwenden.',
-      inputSchema: { cwd: cwdParam, session_key: keyParam, to: z.string().min(1), text: z.string().min(1).describe("Nachrichtentext, Markdown erlaubt") },
+      inputSchema: {
+        cwd: cwdParam,
+        session_key: keyParam,
+        to: z.string().min(1),
+        text: z.string().min(1).describe("Nachrichtentext, Markdown erlaubt"),
+        wake: z.boolean().optional().describe("Ruhende Codex-Empfänger wecken (Standard true)"),
+      },
     },
-    guarded(async ({ cwd, session_key, to, text }) => {
+    guarded(async ({ cwd, session_key, to, text, wake }) => {
       const self = await me(cwd, session_key);
-      const m = inbox.post({ sessionId: self.id }, to, text);
+      const m = inbox.post({ sessionId: self.id }, to, text, { wake: wake !== false });
       const status = m.pending.length
         ? `wartet bei: ${m.pending.join(", ")}`
         : m.to.kind === "human"
@@ -187,7 +197,8 @@ export function createMcpServer(
         ? ` Der Empfänger läuft gerade nicht, deshalb stellt CrewPip zu; die Post wartet bis zu seiner nächsten Eingabe. ` +
           "Sobald er wieder läuft, gilt der eigene Weg der App."
         : "";
-      return { content: [{ type: "text", text: `Gesendet als #${m.id} von ${self.label} an ${m.toLabel} (${status}).${note}` }] };
+      const woke = waker ? describeWake(await waker.reportFor(m.id)) : "";
+      return { content: [{ type: "text", text: `Gesendet als #${m.id} von ${self.label} an ${m.toLabel} (${status}).${note}${woke ? ` ${woke}` : ""}` }] };
     }),
   );
 

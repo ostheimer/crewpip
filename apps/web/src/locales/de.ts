@@ -258,7 +258,7 @@ export const de = {
     ],
     limitsTitle: "Grenzen",
     limits: [
-      ["Ruhende Chats werden nicht geweckt", "Hooks feuern nur, wenn im Chat etwas passiert. Post für einen ruhenden Chat wartet, bis dort jemand etwas eingibt."],
+      ["Ruhende Chats werden nur in Codex geweckt", "Hooks feuern nur, wenn im Chat etwas passiert. Ruhende Codex-Chats stößt CrewPip über codex queue an. Post für andere ruhende Chats und für Chats, die die Codex-App entladen hat, wartet, bis dort jemand etwas eingibt."],
       ["„Gesendet“ heißt nicht „gelesen“", "Gesendet heißt: bei CrewPip abgelegt. „Zugestellt“ heißt: im Empfänger-Chat angekommen. Erledigt ist damit noch nichts."],
       ["Schleifensperre", "Am Turn-Ende lässt CrewPip höchstens 10 Fortsetzungen je Chat zu (Standard, einstellbar mit `CREWPIP_MAX_STOP_CONTINUATIONS`), bis wieder ein Mensch einen Prompt eingibt. Übrige Post kommt dann beim nächsten Prompt, bei Cursor beim nächsten Sitzungsstart oder Turn-Ende."],
       ["Codex-Threads teilen sich einen Prozess", "Alle Threads der ChatGPT-App laufen über einen `codex`-Prozess. Arbeiten zwei im selben Ordner, unterscheidet CrewPip sie über einen Sitzungsschlüssel aus dem Hook. Ein Thread, der ohne Sitzungsende verschwindet, gilt als verbunden, solange die App läuft."],
