@@ -26,6 +26,7 @@ import { createMcpServer } from "./mcp.js";
 import { createAuth, hostAllowed } from "./auth.js";
 import { systemProbe, type ProcessProbe, type Proc } from "./peer.js";
 import { checkDatabase, checkFiles } from "./health.js";
+import type { Waker } from "./wake.js";
 
 /**
  * Der Hook gibt nach 2,5 s auf (CREWPIP_HOOK_TIMEOUT_MS). lsof und ps dürfen bis zu 3 s brauchen;
@@ -66,6 +67,8 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     probe?: ProcessProbe;
     /** Ziel der Dateiprüfung in /api/health; der Dienst nimmt sein Datenverzeichnis. */
     healthPath?: string;
+    /** Weckt ruhende Codex-Chats (#66); post_message meldet das Ergebnis. */
+    waker?: Waker;
   } = {}): DaemonHandle {
   const log = opts.log ?? ((l: string) => console.log(l));
   const probe = opts.probe ?? systemProbe();
@@ -92,7 +95,7 @@ export function createDaemon(inbox: Inbox, board: Board, runner: Runner, opts: {
     }
     const kind = appKindOf(req.query.app ?? req.params.app);
     const sock = { remoteAddress: req.socket.remoteAddress, remotePort: req.socket.remotePort, localAddress: req.socket.localAddress, localPort: req.socket.localPort };
-    const server = createMcpServer(inbox, board, runner, kind, () => probe.owner(sock));
+    const server = createMcpServer(inbox, board, runner, kind, () => probe.owner(sock), opts.waker);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     res.on("close", () => {
       void transport.close();

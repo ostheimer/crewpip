@@ -137,6 +137,45 @@ CrewPip“.
 Sobald Codex oder Cursor einen dokumentierten Weg zwischen unabhängigen Chats anbieten,
 kommt ein Eintrag in `SAME_APP_ROUTES` dazu.
 
+## Ruhende Codex-Chats wecken (#66)
+
+Ruht ein Codex-Chat, stößt CrewPip ihn beim Zustellen an, statt bis zur nächsten Eingabe zu
+warten. Entscheidung Andreas vom 08.12.2026: CrewPip behalten und ruhende Codex-Chats über
+`codex queue` wecken, Freigabe der Umsetzung am 09.12.2026.
+
+- **Wann:** automatisch bei Post an einen bestimmten Codex-Chat (`session:<id>`) und an Codex-Rollen
+  (`pm:<projekt>@codex`, `director@codex`), gleich ob von einem Chat, aus der Oberfläche oder als
+  Meldung eines Laufs. Rundschreiben (`project:`, `app:`, `all`) wecken nicht. Je Nachricht
+  abschaltbar mit `post_message` und `wake: false`, für den ganzen Dienst mit
+  `CREWPIP_CODEX_WAKE=off`.
+- **Wie:** `codex queue --thread <UUID> --message "<fester Hinweis>"`. Der Hinweis trägt keinen
+  Nachrichteninhalt. Die Codex-App startet damit einen Turn, und der Prompt-Hook liefert die Post
+  genau einmal aus (Praxistest #58).
+- **Wen:** Ruhend heißt hier: kein laufender Turn (`status` nicht `working`). Auch ein von CrewPip
+  ausgetragener Chat zählt, denn CrewPip trägt Codex-Chats nach einem Tag ohne Hook aus (#69),
+  obwohl sie in Codex weiter bestehen. Hat eine Codex-Rolle keinen lebenden Inhaber, wird ihr
+  zuletzt gesehener Inhaber geweckt.
+- **Schutz vor Mehrfach- und Schleifenweckungen:** Kein Wecken während eines Turns; die Post kommt
+  dann am Turn-Ende. Ein Turn, von dem 30 Minuten nichts kam, gilt nicht mehr als laufend, falls er
+  ohne Stop-Hook endete. Steht ein Hinweis noch aus, reiht CrewPip keinen zweiten ein; mehrere
+  Nachrichten in kurzer Zeit führen so zu einem einzigen Weckvorgang. Höchstens
+  `CREWPIP_CODEX_WAKE_MAX_PER_HOUR` (Standard 6) Weckvorgänge je Chat und Stunde.
+- **Archiviert:** `codex queue` meldet „is archived“. CrewPip vermerkt das und versucht es nicht
+  erneut, bis sich der Chat wieder meldet.
+- **Entladen:** Hat die Codex-App den Chat entladen, etwa nach ihrem Neustart, nimmt niemand den
+  Hinweis auf, obwohl `codex queue` Erfolg meldet (#58, #64). CrewPip erkennt das daran, dass sich
+  der Chat binnen `CREWPIP_CODEX_WAKE_CONFIRM_SECONDS` (Standard 120) nicht meldet, vermerkt
+  „vermutlich entladen“ und weckt ihn erst wieder, wenn er sich gemeldet hat. Das ist kein Fehler:
+  Die Post wartet bis zur nächsten Eingabe. Einen App-Server-Daemon richtet CrewPip nicht ein.
+- **Rückmeldung:** `post_message` meldet je Empfänger zum Beispiel „zugestellt, Chat geweckt“,
+  „ein Weckhinweis steht schon aus“, „arbeitet gerade“ oder „wartet, Wecken nicht möglich: …“.
+  Jeder Aufruf steht in der Tabelle `wakes` (Migration `0015-weckvorgaenge`) mit Ergebnis
+  `queued`, `woken`, `unconfirmed`, `archived` oder `failed`, und im Dienstprotokoll.
+- **CLI-Pfad:** `CREWPIP_CODEX_CLI`, sonst die CLI der ChatGPT-App
+  (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, dann unter
+  `~/Applications`), sonst `codex` im `PATH`. Die CLI der App passt zu deren Thread-Speicher;
+  der launchd-Dienst hat keinen `codex` im `PATH`. Gesucht wird bei jedem Weckvorgang.
+
 ## Zustände
 
 Der Zustand an jedem Chat beschreibt seine Verbindung zu CrewPip, nicht zu anderen Chats. Die
@@ -178,8 +217,9 @@ den Chat, der sie abgeholt hat. Nicht abgeholte Post erscheint nicht.
 
 ## Grenzen
 
-- **Ruhende Chats werden nicht geweckt.** Hooks feuern nur, wenn im Chat etwas passiert. Post
-  für einen ruhenden Chat wartet, bis dort jemand etwas eingibt.
+- **Ruhende Chats werden nur in Codex geweckt.** Hooks feuern nur, wenn im Chat etwas passiert.
+  Ruhende Codex-Chats stößt CrewPip über `codex queue` an (siehe oben); Post für ruhende Claude-
+  und Cursor-Chats und für von der Codex-App entladene Chats wartet, bis dort jemand etwas eingibt.
 - **„Gesendet“ heißt nicht „gelesen“.** Gesendet heißt: bei CrewPip abgelegt. „Zugestellt“
   heißt: im Empfänger-Chat angekommen. Erledigt ist damit noch nichts.
 - **Schleifensperre.** Am Turn-Ende lässt CrewPip höchstens `CREWPIP_MAX_STOP_CONTINUATIONS` (Standard 10)

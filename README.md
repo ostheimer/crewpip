@@ -41,7 +41,7 @@ Start a new chat in the app you connected and ask it to “List my CrewPip chats
 2. In the receiving chat, type “Read my CrewPip inbox.” In Claude Code and Codex, the next prompt can collect the message through a hook. Calling `read_inbox` explicitly collects pending messages in any connected app.
 3. Open the message's delivery details in the board. They show which chat received it and when. To send between two chats, connect the second app as well. Its chat can call `post_message` using a destination address returned by `list_sessions`.
 
-A message to an idle chat waits until its next contact. A delivery receipt confirms that the message reached the chat. Check the result separately if you asked for work.
+A message to an idle chat waits until its next contact; idle Codex chats are woken through `codex queue` (`docs/communication.md`). A delivery receipt confirms that the message reached the chat. Check the result separately if you asked for work.
 
 Chats are never connected to each other directly: each chat is connected to CrewPip, which acts as the mailbox in between. [How CrewPip works](docs/communication.md) explains the building blocks, delivery paths, addresses, states and limits.
 

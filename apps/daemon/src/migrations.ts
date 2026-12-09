@@ -300,4 +300,25 @@ export const MIGRATIONS: Migration[] = [
         WHERE app = 'antigravity' AND ended_at IS NULL`);
     },
   },
+  {
+    id: "0015-weckvorgaenge",
+    title: "Weckvorgänge für ruhende Codex-Chats festhalten (#66)",
+    up: (db) => {
+      // Ein Eintrag je Aufruf von `codex queue`. outcome: pending (läuft), queued (eingereiht,
+      // Reaktion steht aus), woken (der Chat hat sich danach gemeldet), unconfirmed (keine Reaktion
+      // in der Frist, vermutlich von der Codex-App entladen), archived, failed.
+      db.exec(`
+        CREATE TABLE wakes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id TEXT NOT NULL,
+          message_id INTEGER,
+          at TEXT NOT NULL,
+          outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'queued', 'woken', 'unconfirmed', 'archived', 'failed')),
+          detail TEXT,
+          settled_at TEXT
+        );
+        CREATE INDEX wakes_session_at ON wakes(session_id, at);
+      `);
+    },
+  },
 ];

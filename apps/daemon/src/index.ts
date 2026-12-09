@@ -12,6 +12,7 @@ import type { AppKind } from "@crewpip/shared";
 import { ClaudeRegistryWatcher, registryDir } from "./registry/claude.js";
 import { loadOrCreateToken, tokenPath } from "./auth.js";
 import { checkFiles, startWatchdog } from "./health.js";
+import { Waker, wakeOptionsFromEnv } from "./wake.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDist = path.resolve(here, "../../web/dist");
@@ -24,6 +25,10 @@ const runner = new Runner(db, board, {
   logDir: path.join(path.dirname(config.dbPath), "runs"),
   log: (l) => console.log(l),
 });
+// Ruhende Codex-Chats bei neuer Post über codex queue wecken (#66).
+const wakeOpts = wakeOptionsFromEnv();
+const waker = new Waker(db, inbox, { ...wakeOpts, log: (l) => console.log(l) });
+waker.start();
 const authDisabled = process.env.CREWPIP_AUTH === "off";
 const token = authDisabled ? "" : loadOrCreateToken();
 // Ziel der Dateiprüfungen (#68): das Datenverzeichnis, das es immer gibt, anders als web/dist.
@@ -35,6 +40,7 @@ const daemon = createDaemon(inbox, board, runner, {
   token,
   authDisabled,
   allowedHosts: (process.env.CREWPIP_ALLOWED_HOSTS ?? "").split(",").map((h) => h.trim()).filter(Boolean),
+  waker,
 });
 
 let refreshing = false;
@@ -102,6 +108,8 @@ daemon.server.listen(config.port, config.host, () => {
   console.log(`  Hooks: ${baseUrl()}/hooks/<app>/<event>`);
   console.log(`  Claude-Registry: ${registryDir()}`);
   console.log(`  Schema: ${schemaVersion(db)}`);
+  const cli = wakeOpts.cli!();
+  console.log(`  Codex wecken: ${wakeOpts.enabled ? (cli.path ?? `nicht möglich, ${cli.reason}`) : "AUS (CREWPIP_CODEX_WAKE=off)"}`);
   console.log(authDisabled ? "  Zugangsschutz: AUS (CREWPIP_AUTH=off)" : `  Token: ${tokenPath()}`);
 });
 
@@ -110,6 +118,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     clearInterval(nameTimer);
     clearInterval(staleTimer);
     watchdog.stop();
+    waker.stop();
     registry.stop();
     runner.stopAll();
     daemon.close().then(() => process.exit(0));

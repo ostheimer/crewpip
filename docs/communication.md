@@ -99,6 +99,38 @@ Fixing “Without hook”:
 Why a hook call failed (daemon unreachable, token rejected, input without a session ID) is
 recorded per call in `~/.crewpip/hook-errors.log`, without contents and without the token.
 
+## Waking idle Codex chats (#66)
+
+When a Codex chat is idle, CrewPip nudges it on delivery instead of waiting for the next input.
+
+- **When:** automatically for messages to a specific Codex chat (`session:<id>`) and to Codex roles
+  (`pm:<project>@codex`, `director@codex`), whether sent by a chat, from the board or as a run
+  report. Broadcasts (`project:`, `app:`, `all`) do not wake anyone. Turn it off per message with
+  `post_message` and `wake: false`, or for the whole service with `CREWPIP_CODEX_WAKE=off`.
+- **How:** `codex queue --thread <UUID> --message "<fixed hint>"`. The hint carries no message
+  content. The Codex app starts a turn, and the prompt hook delivers the message exactly once.
+- **Whom:** idle means no running turn (`status` is not `working`). A chat CrewPip has ended also
+  counts, because CrewPip ends Codex chats after a day without a hook while they still exist in
+  Codex. If a Codex role has no live holder, its most recently seen holder is woken.
+- **Guarding against repeated wake-ups and loops:** never during a turn; the message arrives at the
+  end of the turn. A turn silent for 30 minutes no longer counts as running, in case it ended
+  without a stop hook. While a hint is pending, no second one is queued, so several messages in a short
+  time lead to a single wake-up. At most `CREWPIP_CODEX_WAKE_MAX_PER_HOUR` (default 6) wake-ups per
+  chat and hour.
+- **Archived:** `codex queue` reports “is archived”. CrewPip records that and does not retry until
+  the chat reports again.
+- **Unloaded:** if the Codex app has unloaded the chat, for example after the app restarted, nobody
+  picks up the hint although `codex queue` reports success. CrewPip notices because the chat does
+  not report within `CREWPIP_CODEX_WAKE_CONFIRM_SECONDS` (default 120), records “probably unloaded”
+  and wakes it again only after it has reported. This is not an error: the message waits for the
+  next input. CrewPip does not set up an app-server daemon.
+- **Feedback:** `post_message` reports per recipient, for example “zugestellt, Chat geweckt” or
+  “wartet, Wecken nicht möglich: …”. Every call is stored in the `wakes` table (migration
+  `0015-weckvorgaenge`) and in the service log.
+- **CLI path:** `CREWPIP_CODEX_CLI`, otherwise the CLI bundled with the ChatGPT app
+  (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`, then under `~/Applications`),
+  otherwise `codex` on the `PATH`.
+
 ## Overview on the board
 
 Under “Chats on CrewPip” the board shows a star per repository: CrewPip in the middle, each chat
@@ -114,8 +146,9 @@ picked up do not appear.
 
 ## Limits
 
-- **Idle chats are not woken up.** Hooks only fire when something happens in the chat. A message
-  for an idle chat waits until someone types there.
+- **Only idle Codex chats are woken up.** Hooks only fire when something happens in the chat.
+  CrewPip nudges idle Codex chats through `codex queue` (see above); messages for idle Claude and
+  Cursor chats, and for chats the Codex app has unloaded, wait until someone types there.
 - **“Sent” does not mean “read”.** Sent means: stored at CrewPip. “Delivered” means: it arrived
   in the recipient chat. That does not mean it is done.
 - **Loop guard.** At the end of a turn CrewPip allows at most `CREWPIP_MAX_STOP_CONTINUATIONS` (default 10)
